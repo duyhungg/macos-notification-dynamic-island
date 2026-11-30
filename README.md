@@ -1,0 +1,61 @@
+# DynamicNoti — Native Dynamic Island for macOS
+
+**DynamicNoti** brings iPhone's Dynamic Island experience to macOS, built 100% natively in **Swift 6, SwiftUI, and AppKit** — optimized for Apple Silicon, 120Hz ProMotion animations, and ultra-low idle resource usage.
+
+## Features
+
+- **Hardware-Matched Notch & Floating Pill:** Automatically measures your MacBook's physical notch (`NSScreen.auxiliaryTopLeftArea` / `auxiliaryTopRightArea`) with smooth Apple-style concave top ears, and adapts to a sleek floating pill on non-notch/external displays.
+- **Zero Focus Stealing & Click-Through:** Built on a borderless `.nonactivatingPanel` `NSPanel` above the Menu Bar with dynamic `hitTest(_:)` passthrough so clicks outside the pill reach the Menu Bar and apps beneath uninterrupted.
+- **Hardware HUDs (Event-Driven, Zero Polling):**
+  - **CoreAudio Volume & Mute HUD** + live **Audio Output Switcher**
+  - **Active Microphone Orange Indicator** (detects when any app activates the mic)
+  - **IOKit Battery & MagSafe HUD** (charging, full charge, low-power thresholds)
+  - **IOBluetooth / AirPods Connect Banner** with battery level detection
+- **Now Playing Media Deck:** Works with **Apple Music**, **Spotify**, and universal system media controls (YouTube, Chrome, Safari, Arc), featuring dominant album-color glow, animated equalizer bars, and an interactive scrubber.
+- **Mac-Native Productivity Superpowers:**
+  - **Live Timer, Pomodoro & Stopwatch** with compact notch countdown
+  - **File Drop Shelf & AirDrop:** Drag any file to the notch to stash temporarily, drag back out into any app, or 1-click AirDrop
+  - **Upcoming Calendar Meetings (`EventKit`)** with automatic Google Meet / Zoom / Teams / Webex Join links
+  - **On-Demand Camera Mirror (`AVFoundation`)** that immediately shuts off the camera LED when closed
+- **Fullscreen Auto-Hide:** Automatically hides during fullscreen videos/apps.
+- **Developer URL Scheme / CLI Live Activity API (`dynamicnoti://`)**
+
+## Quick Start
+
+Requires macOS 14+ and Swift Command Line Tools (no Xcode installation required).
+
+```bash
+# Run unit tests
+swift test
+
+# Build, package, ad-hoc sign, and launch DynamicNoti.app
+./scripts/run.sh release
+```
+
+The packaged application is output to `build/DynamicNoti.app` (you can copy it to `/Applications`).
+
+### Shortcuts & Interaction
+
+- **Hover** over the notch / floating pill (default `180ms` dwell) or **click** to expand
+- **`⌥ + Space`**: Global toggle expand / collapse from any app
+- **`Esc`**: Collapse pinned island
+- **Drag files** near the top-center notch to open the File Shelf drop zone
+
+## Developer Live Activity API
+
+Push custom notifications, build progress, or timers into the Dynamic Island from shell scripts, CI, or AI agents:
+
+```bash
+# Show a toast HUD banner
+open "dynamicnoti://notify?title=Build%20Passed&subtitle=All%20tests%20green&icon=checkmark.circle.fill&color=34C759"
+
+# Show/update a Live Activity with progress ring
+open "dynamicnoti://activity?id=deploy&title=Deploying&progress=0.75&icon=hammer.fill&ttl=30"
+
+# Dismiss a Live Activity
+open "dynamicnoti://dismiss?id=deploy"
+
+# Start a 25-minute Focus timer
+open "dynamicnoti://timer?minutes=25&label=Deep%20Work"
+```
+# macos-notification-dynamic-island
