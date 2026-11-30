@@ -54,6 +54,7 @@ public final class IslandCoordinator {
 
     public var onGeometryUpdated: ((NotchGeometry) -> Void)?
     public var onPanelVisibilityChanged: ((Bool) -> Void)?
+    public var onPhaseChanged: ((IslandPhase) -> Void)?
     public var onOpenSettingsRequested: (() -> Void)?
 
     private let preferencesRepo = PreferencesRepository()
@@ -128,6 +129,10 @@ public final class IslandCoordinator {
 
         withAnimation(animation(from: previousPhase, to: nextState.phase)) {
             machineState = nextState
+        }
+
+        if previousPhase != nextState.phase {
+            onPhaseChanged?(nextState.phase)
         }
 
         syncCameraLifecycle(phase: nextState.phase)

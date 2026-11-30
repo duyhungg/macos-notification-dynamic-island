@@ -17,6 +17,8 @@ public final class GlobalInteractionMonitor {
     public var onEscapePressed: (() -> Void)?
     public var onScreenCursorChanged: (() -> Void)?
     public var onTopEdgeApproachedWhileHidden: (() -> Void)?
+    public var onPointerInVisiblePillChanged: ((Bool) -> Void)?
+    public var onClickedOutsideExpanded: (() -> Void)?
 
     public var hoverEnabledProvider: () -> Bool = { true }
     public var hoverDwellMsProvider: () -> Int = { 180 }
@@ -26,9 +28,11 @@ public final class GlobalInteractionMonitor {
     public var isDragTargetProvider: () -> Bool = { false }
     public var triggerZoneProvider: () -> CGRect = { .zero }
     public var activeExpandedZoneProvider: () -> CGRect = { .zero }
+    public var exactVisiblePillZoneProvider: () -> CGRect = { .zero }
 
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
+    private var globalClickMonitor: Any?
     private var globalDragMonitor: Any?
     private var globalMouseUpMonitor: Any?
     private var localKeyMonitor: Any?
@@ -39,6 +43,7 @@ public final class GlobalInteractionMonitor {
     private var exitGraceTask: Task<Void, Never>?
     private var activeAppPollTask: Task<Void, Never>?
     private var isPointerInZone = false
+    private var isPointerInExactPill = false
     private var isDraggingInZone = false
     private var lastDisplayID: UInt32 = 0
     private var lastPolledLocation: NSPoint = .zero
@@ -62,6 +67,16 @@ public final class GlobalInteractionMonitor {
                 self?.processPointerLocation(NSEvent.mouseLocation)
             }
             return event
+        }
+
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isExpandedProvider() else { return }
+                let loc = NSEvent.mouseLocation
+                if !self.exactVisiblePillZoneProvider().contains(loc) {
+                    self.onClickedOutsideExpanded?()
+                }
+            }
         }
 
         globalDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged]) { [weak self] _ in
@@ -119,6 +134,7 @@ public final class GlobalInteractionMonitor {
     public func stop() {
         if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
         if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
+        if let m = globalClickMonitor { NSEvent.removeMonitor(m); globalClickMonitor = nil }
         if let m = globalDragMonitor { NSEvent.removeMonitor(m); globalDragMonitor = nil }
         if let m = globalMouseUpMonitor { NSEvent.removeMonitor(m); globalMouseUpMonitor = nil }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
@@ -128,6 +144,11 @@ public final class GlobalInteractionMonitor {
         exitGraceTask?.cancel()
         stopActiveAppPointerPoll()
         unregisterGlobalHotkey()
+    }
+
+    /// Re-synchronizes cached pill-hit state after phase or geometry transitions.
+    public func syncExactPillState(at location: NSPoint) {
+        isPointerInExactPill = exactVisiblePillZoneProvider().contains(location)
     }
 
     /// Entry point also called directly from PassthroughHostingView's `.activeAlways` NSTrackingArea.
@@ -142,6 +163,12 @@ public final class GlobalInteractionMonitor {
         }
 
         let expanded = isExpandedProvider()
+        let exactInside = exactVisiblePillZoneProvider().contains(location)
+        if exactInside != isPointerInExactPill {
+            isPointerInExactPill = exactInside
+            onPointerInVisiblePillChanged?(exactInside)
+        }
+
         let activeZone = expanded ? activeExpandedZoneProvider() : triggerZoneProvider()
         let inside = activeZone.contains(location)
 

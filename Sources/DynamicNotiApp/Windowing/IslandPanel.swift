@@ -30,7 +30,9 @@ public final class IslandPanel: NSPanel {
         isMovableByWindowBackground = false
         hidesOnDeactivate = false
         acceptsMouseMovedEvents = true
-        ignoresMouseEvents = false
+        // Start click-through so the transparent panel envelope NEVER blocks apps below the notch.
+        // IslandWindowController flips this to false ONLY while the cursor is inside the visible pill or during file drag.
+        ignoresMouseEvents = true
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         animationBehavior = .none

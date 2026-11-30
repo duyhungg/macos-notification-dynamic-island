@@ -125,15 +125,23 @@ public final class IslandWindowController {
             guard let self else { return }
             self.panel.setFrame(newGeo.panelFrame, display: true)
             self.hostingView.frame = NSRect(origin: .zero, size: newGeo.panelSize)
+            self.syncPanelMousePassthrough(cursorLocation: NSEvent.mouseLocation)
         }
 
         coordinator.onPanelVisibilityChanged = { [weak self] visible in
             guard let self else { return }
             if visible {
                 self.panel.orderFrontRegardless()
+                self.syncPanelMousePassthrough(cursorLocation: NSEvent.mouseLocation)
             } else {
+                self.panel.ignoresMouseEvents = true
                 self.panel.orderOut(nil)
             }
+        }
+
+        coordinator.onPhaseChanged = { [weak self] _ in
+            guard let self else { return }
+            self.syncPanelMousePassthrough(cursorLocation: NSEvent.mouseLocation)
         }
 
         // Global mouse hover, drag-near-notch, Escape & Option+Space hotkey
@@ -168,12 +176,25 @@ public final class IslandWindowController {
                 geometry: self.coordinator.geometry,
                 hasDualActivities: self.coordinator.liveActivities.hasDualActivities
             )
-            return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 18, verticalSlack: 10)
+            // Keep trigger tightly aligned to the notch/menu bar band so browser tabs directly below are never intercepted
+            return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 8, verticalSlack: 2)
         }
         interactionMonitor.activeExpandedZoneProvider = { [weak self] in
             guard let self else { return .zero }
             let dims = self.coordinator.currentDimensions
-            return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 14, verticalSlack: 14)
+            return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 10, verticalSlack: 10)
+        }
+        interactionMonitor.exactVisiblePillZoneProvider = { [weak self] in
+            guard let self, self.coordinator.phase.isVisible else { return .zero }
+            let dims = self.coordinator.currentDimensions
+            return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 2, verticalSlack: 2)
+        }
+        interactionMonitor.onPointerInVisiblePillChanged = { [weak self] inside in
+            guard let self else { return }
+            self.updatePanelIgnoresMouseEvents(pointerInsideVisiblePill: inside)
+        }
+        interactionMonitor.onClickedOutsideExpanded = { [weak self] in
+            self?.coordinator.dispatch(.escapePressed)
         }
 
         interactionMonitor.onHoverDwell = { [weak self] in
@@ -198,5 +219,34 @@ public final class IslandWindowController {
             guard let self, self.coordinator.preferences.displayMode == .activeScreen else { return }
             self.coordinator.refreshScreenGeometry()
         }
+    }
+
+    private func syncPanelMousePassthrough(cursorLocation: NSPoint) {
+        let phase = coordinator.phase
+        guard coordinator.preferences.isEnabled, phase.isVisible else {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        if case .dragTarget = phase {
+            panel.ignoresMouseEvents = false
+            return
+        }
+        let dims = coordinator.currentDimensions
+        let pillRect = coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 2, verticalSlack: 2)
+        panel.ignoresMouseEvents = !pillRect.contains(cursorLocation)
+        interactionMonitor.syncExactPillState(at: cursorLocation)
+    }
+
+    private func updatePanelIgnoresMouseEvents(pointerInsideVisiblePill: Bool) {
+        let phase = coordinator.phase
+        guard coordinator.preferences.isEnabled, phase.isVisible else {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        if case .dragTarget = phase {
+            panel.ignoresMouseEvents = false
+            return
+        }
+        panel.ignoresMouseEvents = !pointerInsideVisiblePill
     }
 }
