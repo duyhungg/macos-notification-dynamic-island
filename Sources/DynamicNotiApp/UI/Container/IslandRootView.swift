@@ -143,7 +143,7 @@ public struct IslandRootView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
 
         case .transientHUD(let hud):
-            TransientHUDView(hud: hud, notchWidth: coordinator.geometry.notchWidth, usesNotch: coordinator.geometry.usesNotchAttachment)
+            TransientHUDView(hud: hud, geometry: coordinator.geometry)
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
 
         case .dragTarget:

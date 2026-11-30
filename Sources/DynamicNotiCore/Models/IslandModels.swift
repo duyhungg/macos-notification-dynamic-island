@@ -63,6 +63,8 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
 public enum MediaSource: String, Sendable, Equatable, Codable {
     case appleMusic = "Music"
     case spotify = "Spotify"
+    case youtube = "YouTube"
+    case youtubeMusic = "YouTube Music"
     case system = "System"
     case unknown = "Unknown"
 
@@ -70,6 +72,8 @@ public enum MediaSource: String, Sendable, Equatable, Codable {
         switch self {
         case .appleMusic: return "music.note"
         case .spotify: return "dot.radiowaves.left.and.right"
+        case .youtube: return "play.rectangle.fill"
+        case .youtubeMusic: return "play.circle.fill"
         case .system: return "waveform"
         case .unknown: return "music.note"
         }

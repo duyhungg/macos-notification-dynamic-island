@@ -14,7 +14,7 @@ public struct CompactWingView: View {
         let primary = coordinator.liveActivities.primaryActivity
         let secondary = coordinator.liveActivities.secondaryActivity
         let centerGap: CGFloat = coordinator.geometry.usesNotchAttachment
-            ? max(coordinator.geometry.notchWidth - 18, 120)
+            ? coordinator.geometry.notchDeadZoneWidth
             : 28
 
         HStack(spacing: 0) {

@@ -11,7 +11,7 @@
   - **Active Microphone Orange Indicator** (detects when any app activates the mic)
   - **IOKit Battery & MagSafe HUD** (charging, full charge, low-power thresholds)
   - **IOBluetooth / AirPods Connect Banner** with battery level detection
-- **Now Playing Media Deck:** Works with **Apple Music**, **Spotify**, and universal system media controls (YouTube, Chrome, Safari, Arc), featuring dominant album-color glow, animated equalizer bars, and an interactive scrubber.
+- **Now Playing Media Deck:** Works with **Apple Music**, **Spotify**, and **YouTube / YouTube Music in web browsers** (Google Chrome, Safari, Arc, Brave, Microsoft Edge, Vivaldi, Opera) plus universal system media controls — featuring automatic YouTube HD thumbnail artwork, dominant-color glow, animated equalizer bars, and an interactive scrubber *(enable "Allow JavaScript from Apple Events" in your browser's Developer menu for live YouTube timeline scrubbing)*.
 - **Mac-Native Productivity Superpowers:**
   - **Live Timer, Pomodoro & Stopwatch** with compact notch countdown
   - **File Drop Shelf & AirDrop:** Drag any file to the notch to stash temporarily, drag back out into any app, or 1-click AirDrop

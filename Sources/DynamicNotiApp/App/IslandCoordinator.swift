@@ -23,6 +23,7 @@ public final class IslandCoordinator {
     }
 
     public private(set) var currentTrack: MediaTrack?
+    public private(set) var mediaControlPermissionHint: String?
     public private(set) var volumeLevel: Double = 0.5
     public private(set) var isMuted: Bool = false
     public private(set) var isMicrophoneActive: Bool = false
@@ -47,6 +48,7 @@ public final class IslandCoordinator {
     public let cameraService = CameraMirrorService()
 
     public var onGeometryUpdated: ((NotchGeometry) -> Void)?
+    public var onPanelVisibilityChanged: ((Bool) -> Void)?
     public var onOpenSettingsRequested: (() -> Void)?
 
     private let preferencesRepo = PreferencesRepository()
@@ -88,6 +90,7 @@ public final class IslandCoordinator {
         batteryService.start()
         bluetoothService.start()
         fullscreenMonitor.start()
+        mediaService.setAudioOutputActive(audioService.isAudioOutputActive)
         mediaService.start()
         calendarService.start()
 
@@ -235,6 +238,10 @@ public final class IslandCoordinator {
             self?.audioOutputDevices = devices
         }
 
+        audioService.onAudioOutputActiveChanged = { [weak self] active in
+            self?.mediaService.setAudioOutputActive(active)
+        }
+
         audioService.onMicrophoneActiveChanged = { [weak self] active in
             guard let self else { return }
             self.isMicrophoneActive = active
@@ -276,6 +283,9 @@ public final class IslandCoordinator {
             guard let self else { return }
             self.currentTrack = track
             if let track, self.preferences.enableMediaModule {
+                if track.duration > 0 {
+                    self.mediaControlPermissionHint = nil
+                }
                 self.liveActivities.upsert(LiveActivityItem(
                     id: "system:media",
                     kind: .media(
@@ -287,9 +297,18 @@ public final class IslandCoordinator {
                     priority: track.isPlaying ? 60 : 35
                 ))
             } else {
+                self.mediaControlPermissionHint = nil
                 self.liveActivities.remove(id: "system:media")
             }
             self.syncActivitiesState()
+        }
+
+        mediaService.onControlPermissionNeeded = { [weak self] browserHint in
+            self?.mediaControlPermissionHint = "Allow Accessibility or enable \(browserHint) → Allow JavaScript from Apple Events"
+        }
+
+        mediaService.onControlSucceeded = { [weak self] in
+            self?.mediaControlPermissionHint = nil
         }
 
         timerService.onSnapshotChanged = { [weak self] snap in
@@ -333,8 +352,20 @@ public final class IslandCoordinator {
             self?.calendarAccessState = state
         }
 
+        calendarService.onPermissionJustGranted = { [weak self] in
+            guard let self else { return }
+            self.dispatch(.selectTab(.calendar))
+            self.dispatch(.clicked)
+        }
+
         cameraService.onStatusChanged = { [weak self] status in
             self?.cameraStatus = status
+        }
+
+        cameraService.onPermissionJustGranted = { [weak self] in
+            guard let self else { return }
+            self.dispatch(.selectTab(.mirror))
+            self.dispatch(.clicked)
         }
     }
 
@@ -375,6 +406,7 @@ public final class IslandCoordinator {
     private func applyPreferencesChange(from old: PreferencesSnapshot) {
         if preferences.isEnabled != old.isEnabled {
             dispatch(.setEnabled(preferences.isEnabled))
+            onPanelVisibilityChanged?(preferences.isEnabled)
         }
         if preferences.appearanceMode != old.appearanceMode || preferences.displayMode != old.displayMode {
             refreshScreenGeometry()

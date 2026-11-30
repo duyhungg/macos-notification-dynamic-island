@@ -69,10 +69,23 @@ public final class FullscreenMonitor {
         }
     }
 
+    private static let ignoredBundleIDs: Set<String> = [
+        "com.apple.finder",
+        "com.apple.dock",
+        "com.apple.systemuiserver",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.coreservices.uiagent",
+        "com.apple.UserNotificationCenter",
+        "com.apple.SecurityAgent"
+    ]
+
     private static func detectFullscreenOnTargetScreen() -> Bool {
         guard let frontApp = NSWorkspace.shared.frontmostApplication,
-              frontApp.bundleIdentifier != "com.apple.finder",
-              frontApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
+              frontApp.activationPolicy == .regular,
+              let bundleID = frontApp.bundleIdentifier,
+              bundleID != Bundle.main.bundleIdentifier,
+              !ignoredBundleIDs.contains(bundleID) else {
             return false
         }
 

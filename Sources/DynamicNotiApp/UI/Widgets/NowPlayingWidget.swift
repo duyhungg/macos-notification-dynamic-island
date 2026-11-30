@@ -66,52 +66,91 @@ public struct NowPlayingWidget: View {
                 }
             }
 
-            // Interactive Scrubber (ticks at 2Hz only while expanded & playing)
-            TimelineView(.periodic(from: .now, by: track.isPlaying && !isScrubbing ? 0.5 : 3600)) { ctx in
-                let currentElapsed = isScrubbing ? scrubProgress * track.duration : track.estimatedElapsed(at: ctx.date)
-                let currentProgress = isScrubbing ? scrubProgress : track.progress(at: ctx.date)
+            // Interactive Scrubber (or sleek live browser status bar when duration isn't exposed)
+            if track.duration > 0 {
+                TimelineView(.periodic(from: .now, by: track.isPlaying && !isScrubbing ? 0.5 : 3600)) { ctx in
+                    let currentElapsed = isScrubbing ? scrubProgress * track.duration : track.estimatedElapsed(at: ctx.date)
+                    let currentProgress = isScrubbing ? scrubProgress : track.progress(at: ctx.date)
 
-                HStack(spacing: 8) {
-                    Text(MediaTrack.formatDuration(currentElapsed))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(0.55))
-                        .frame(width: 34, alignment: .trailing)
+                    HStack(spacing: 8) {
+                        Text(MediaTrack.formatDuration(currentElapsed))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .frame(width: 34, alignment: .trailing)
 
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(Color.white.opacity(0.16))
-                                .frame(height: 4.5)
-                            Capsule()
-                                .fill(track.accentColor.swiftUIColor)
-                                .frame(width: max(4, geo.size.width * currentProgress), height: 4.5)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.16))
+                                    .frame(height: 4.5)
+                                Capsule()
+                                    .fill(track.accentColor.swiftUIColor)
+                                    .frame(width: max(4, geo.size.width * currentProgress), height: 4.5)
+                            }
+                            .frame(height: 14)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { value in
+                                        guard track.duration > 0 else { return }
+                                        isScrubbing = true
+                                        scrubProgress = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                    }
+                                    .onEnded { value in
+                                        guard track.duration > 0 else { return }
+                                        let ratio = min(max(value.location.x / max(1, geo.size.width), 0), 1)
+                                        coordinator.mediaService.seek(to: ratio * track.duration)
+                                        isScrubbing = false
+                                    }
+                            )
                         }
                         .frame(height: 14)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { value in
-                                    guard track.duration > 0 else { return }
-                                    isScrubbing = true
-                                    scrubProgress = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                                }
-                                .onEnded { value in
-                                    guard track.duration > 0 else { return }
-                                    let ratio = min(max(value.location.x / max(1, geo.size.width), 0), 1)
-                                    coordinator.mediaService.seek(to: ratio * track.duration)
-                                    isScrubbing = false
-                                }
-                        )
-                    }
-                    .frame(height: 14)
 
-                    Text(MediaTrack.formatDuration(track.duration))
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(0.55))
-                        .frame(width: 34, alignment: .leading)
+                        Text(MediaTrack.formatDuration(track.duration))
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .frame(width: 34, alignment: .leading)
+                    }
                 }
+            } else if let hint = coordinator.mediaControlPermissionHint {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.orange)
+                    Text(hint)
+                        .font(.system(size: 9.8, weight: .medium))
+                        .foregroundStyle(Color.orange.opacity(0.95))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Accessibility") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color.black)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.orange, in: Capsule())
+                    .buttonStyle(.plain)
+                }
+                .frame(height: 16)
+            } else {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(track.isPlaying ? track.accentColor.swiftUIColor : Color.white.opacity(0.35))
+                        .frame(width: 6, height: 6)
+                    Text(track.isPlaying ? "Playing in \(track.album.isEmpty ? "Browser" : track.album)" : "Paused")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                    Spacer()
+                    Text("Enable JS from Apple Events for timeline")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.white.opacity(0.36))
+                }
+                .frame(height: 14)
             }
 
             // Controls Row

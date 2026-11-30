@@ -2,18 +2,29 @@ import AppKit
 import DynamicNotiCore
 import Foundation
 
-/// Event-driven Now Playing engine supporting Apple Music and Spotify via
-/// DistributedNotificationCenter + AppleScript (avoiding macOS 15.4+ private MediaRemote lockouts),
-/// plus universal hardware media-key dispatch fallback for browsers (YouTube, Chrome, Safari, Arc).
+/// Event-driven Now Playing engine supporting:
+/// 1. Apple Music & Spotify via DistributedNotificationCenter + AppleScript (zero idle polling)
+/// 2. YouTube & YouTube Music in browsers (Chrome, Safari, Arc, Brave, Edge, Vivaldi, Opera)
+///    triggered by CoreAudio output-active events + browser Automation
+/// 3. Universal hardware media-key dispatch fallback for all other apps.
 @MainActor
 public final class MediaService {
     public var onTrackChanged: ((MediaTrack?) -> Void)?
+    public var onControlPermissionNeeded: ((String) -> Void)?
+    public var onControlSucceeded: (() -> Void)?
     public private(set) var currentTrack: MediaTrack?
 
     private var musicObserver: NSObjectProtocol?
     private var spotifyObserver: NSObjectProtocol?
+    private var appActivateObserver: NSObjectProtocol?
     private var artworkFetchTask: Task<Void, Never>?
+    private var browserWatchTask: Task<Void, Never>?
     private var lastArtworkKey: String = ""
+
+    private var activeBrowserSnapshot: BrowserYouTubeSnapshot?
+    private var isAudioOutputActive: Bool = false
+    private var youtubeArtworkCache: [String: (Data?, IslandColor)] = [:]
+    private var browserProbeInFlight = false
 
     public init() {}
 
@@ -44,9 +55,23 @@ public final class MediaService {
             }
         }
 
-        // One-time initial snapshot if Music or Spotify is already running
+        appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleFrontmostAppChanged()
+            }
+        }
+
+        // One-time initial snapshot for Apple Music, Spotify, or open YouTube tabs
         Task {
-            await probeRunningPlayersOnce()
+            let foundNative = await probeRunningPlayersOnce()
+            if !foundNative {
+                await probeBrowsersNow()
+            }
+            updateBrowserWatchLoop()
         }
     }
 
@@ -54,7 +79,41 @@ public final class MediaService {
         let dnc = DistributedNotificationCenter.default()
         if let obs = musicObserver { dnc.removeObserver(obs); musicObserver = nil }
         if let obs = spotifyObserver { dnc.removeObserver(obs); spotifyObserver = nil }
+        if let obs = appActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            appActivateObserver = nil
+        }
         artworkFetchTask?.cancel()
+        browserWatchTask?.cancel()
+        browserWatchTask = nil
+    }
+
+    /// Driven by CoreAudio kAudioDevicePropertyDeviceIsRunningSomewhere on the default output device.
+    public func setAudioOutputActive(_ active: Bool) {
+        let changed = active != isAudioOutputActive
+        isAudioOutputActive = active
+
+        if active {
+            if !isNativePlayerActivelyPlaying {
+                Task {
+                    await probeBrowsersNow()
+                    updateBrowserWatchLoop()
+                }
+            }
+        } else if changed {
+            // Immediately reflect pause state for browser tracks without JS access
+            if let snap = activeBrowserSnapshot, !snap.hasJavaScriptAccess, var track = currentTrack,
+               (track.source == .youtube || track.source == .youtubeMusic) {
+                track.isPlaying = false
+                track.updatedAt = Date()
+                currentTrack = track
+                onTrackChanged?(track)
+            }
+            Task {
+                await probeBrowsersNow()
+                updateBrowserWatchLoop()
+            }
+        }
     }
 
     // MARK: - Playback Controls
@@ -65,11 +124,19 @@ public final class MediaService {
         case .appleMusic:
             runAppleScriptAsync("tell application \"Music\" to playpause")
             optimisticTogglePlaying()
+            onControlSucceeded?()
         case .spotify:
             runAppleScriptAsync("tell application \"Spotify\" to playpause")
             optimisticTogglePlaying()
+            onControlSucceeded?()
+        case .youtube, .youtubeMusic:
+            performBrowserOrSystemControl(
+                browserAction: .togglePlayPause,
+                mediaKey: .playPause,
+                toggleOptimisticallyOnSuccess: true
+            )
         case .system, .unknown:
-            Self.sendSystemMediaKey(keyType: 16) // NX_KEYTYPE_PLAY
+            dispatchMediaKeyOrPrompt(.playPause, browserHint: "Browser")
         }
     }
 
@@ -78,10 +145,18 @@ public final class MediaService {
         switch source {
         case .appleMusic:
             runAppleScriptAsync("tell application \"Music\" to next track")
+            onControlSucceeded?()
         case .spotify:
             runAppleScriptAsync("tell application \"Spotify\" to next track")
+            onControlSucceeded?()
+        case .youtube, .youtubeMusic:
+            performBrowserOrSystemControl(
+                browserAction: .nextTrack,
+                mediaKey: .next,
+                toggleOptimisticallyOnSuccess: false
+            )
         case .system, .unknown:
-            Self.sendSystemMediaKey(keyType: 17) // NX_KEYTYPE_NEXT
+            dispatchMediaKeyOrPrompt(.next, browserHint: "Browser")
         }
     }
 
@@ -90,10 +165,65 @@ public final class MediaService {
         switch source {
         case .appleMusic:
             runAppleScriptAsync("tell application \"Music\" to previous track")
+            onControlSucceeded?()
         case .spotify:
             runAppleScriptAsync("tell application \"Spotify\" to previous track")
+            onControlSucceeded?()
+        case .youtube, .youtubeMusic:
+            performBrowserOrSystemControl(
+                browserAction: .previousTrack,
+                mediaKey: .previous,
+                toggleOptimisticallyOnSuccess: false
+            )
         case .system, .unknown:
-            Self.sendSystemMediaKey(keyType: 18) // NX_KEYTYPE_PREVIOUS
+            dispatchMediaKeyOrPrompt(.previous, browserHint: "Browser")
+        }
+    }
+
+    private func performBrowserOrSystemControl(
+        browserAction: BrowserMediaAdapter.ControlAction,
+        mediaKey: MediaKeyDispatcher.Key,
+        toggleOptimisticallyOnSuccess: Bool
+    ) {
+        let browserHint = activeBrowserSnapshot?.browser.shortName ?? "Browser"
+        if let snap = activeBrowserSnapshot {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let handledByJS = await BrowserMediaAdapter.control(snapshot: snap, action: browserAction)
+                if handledByJS {
+                    if toggleOptimisticallyOnSuccess {
+                        self.optimisticTogglePlaying()
+                    }
+                    self.onControlSucceeded?()
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    await self.probeBrowsersNow()
+                    return
+                }
+
+                // Fallback to genuine IOKit HID media key (requires Accessibility permission)
+                if MediaKeyDispatcher.send(mediaKey) {
+                    if toggleOptimisticallyOnSuccess {
+                        self.optimisticTogglePlaying()
+                    }
+                    self.onControlSucceeded?()
+                    try? await Task.sleep(nanoseconds: 650_000_000)
+                    await self.probeBrowsersNow()
+                } else {
+                    _ = MediaKeyDispatcher.requestAccessibilityAccess()
+                    self.onControlPermissionNeeded?(browserHint)
+                }
+            }
+        } else {
+            dispatchMediaKeyOrPrompt(mediaKey, browserHint: browserHint)
+        }
+    }
+
+    private func dispatchMediaKeyOrPrompt(_ key: MediaKeyDispatcher.Key, browserHint: String) {
+        if MediaKeyDispatcher.send(key) {
+            onControlSucceeded?()
+        } else {
+            _ = MediaKeyDispatcher.requestAccessibilityAccess()
+            onControlPermissionNeeded?(browserHint)
         }
     }
 
@@ -111,12 +241,173 @@ public final class MediaService {
             runAppleScriptAsync("tell application \"Music\" to set player position to \(secFormatted)")
         case .spotify:
             runAppleScriptAsync("tell application \"Spotify\" to set player position to \(secFormatted)")
+        case .youtube, .youtubeMusic:
+            if let snap = activeBrowserSnapshot {
+                Task {
+                    _ = await BrowserMediaAdapter.control(snapshot: snap, action: .seek(clamped))
+                }
+            }
         case .system, .unknown:
             break
         }
     }
 
-    // MARK: - Notification Handlers
+    // MARK: - Browser YouTube Engine
+
+    private var isNativePlayerActivelyPlaying: Bool {
+        guard let track = currentTrack else { return false }
+        return (track.source == .appleMusic || track.source == .spotify) && track.isPlaying
+    }
+
+    private func handleFrontmostAppChanged() {
+        guard !isNativePlayerActivelyPlaying else { return }
+        guard let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else { return }
+        let isSupportedBrowser = SupportedBrowser.all.contains { $0.bundleID == frontBundle }
+        if isSupportedBrowser || activeBrowserSnapshot != nil {
+            Task {
+                await probeBrowsersNow()
+                updateBrowserWatchLoop()
+            }
+        }
+    }
+
+    private func updateBrowserWatchLoop() {
+        let hasYouTubeTrack = currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic
+        let shouldWatch = !isNativePlayerActivelyPlaying && (isAudioOutputActive || hasYouTubeTrack)
+
+        if shouldWatch {
+            guard browserWatchTask == nil else { return }
+            browserWatchTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 2_400_000_000)
+                    guard !Task.isCancelled, let self else { break }
+                    if self.isNativePlayerActivelyPlaying {
+                        break
+                    }
+                    await self.probeBrowsersNow()
+
+                    let stillActive = self.isAudioOutputActive
+                        || self.currentTrack?.source == .youtube
+                        || self.currentTrack?.source == .youtubeMusic
+                    if !stillActive {
+                        break
+                    }
+                }
+                self?.browserWatchTask = nil
+            }
+        } else {
+            browserWatchTask?.cancel()
+            browserWatchTask = nil
+        }
+    }
+
+    private func probeBrowsersNow() async {
+        guard !browserProbeInFlight, !isNativePlayerActivelyPlaying else { return }
+        browserProbeInFlight = true
+        defer { browserProbeInFlight = false }
+
+        let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let audioActive = isAudioOutputActive
+
+        let snapshot = await BrowserMediaAdapter.probeRunningBrowsers(
+            runningBundleIDs: runningBundles,
+            frontmostBundleID: frontBundle,
+            isAudioOutputActive: audioActive
+        )
+
+        // Native player may have started while probing
+        guard !isNativePlayerActivelyPlaying else { return }
+
+        guard let snapshot else {
+            activeBrowserSnapshot = nil
+            if currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic {
+                currentTrack = nil
+                onTrackChanged?(nil)
+            }
+            return
+        }
+
+        // Only surface a paused YouTube tab if it was already active or audio is playing / JS confirmed playing
+        let alreadyShowingYouTube = currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic
+        if !snapshot.isPlaying && !alreadyShowingYouTube {
+            activeBrowserSnapshot = snapshot
+            return
+        }
+
+        activeBrowserSnapshot = snapshot
+        let videoID = snapshot.parsed.videoID
+        let cachedArt = youtubeArtworkCache[videoID]
+        let defaultAccent: IslandColor = snapshot.parsed.source == .youtubeMusic
+            ? IslandColor(red: 1.0, green: 0.22, blue: 0.32)
+            : IslandColor(red: 1.0, green: 0.20, blue: 0.20)
+
+        let newTrack = MediaTrack(
+            title: snapshot.parsed.title,
+            artist: snapshot.parsed.artist,
+            album: snapshot.browser.shortName,
+            duration: snapshot.duration,
+            elapsed: snapshot.currentTime,
+            isPlaying: snapshot.isPlaying,
+            source: snapshot.parsed.source,
+            artworkData: cachedArt?.0,
+            accentColor: cachedArt?.1 ?? defaultAccent,
+            updatedAt: Date()
+        )
+
+        let isSameTrack = currentTrack?.title == newTrack.title
+            && currentTrack?.artist == newTrack.artist
+            && currentTrack?.source == newTrack.source
+            && currentTrack?.isPlaying == newTrack.isPlaying
+            && abs((currentTrack?.duration ?? 0) - newTrack.duration) < 1.0
+            && (currentTrack?.artworkData != nil) == (newTrack.artworkData != nil)
+
+        if !isSameTrack || abs((currentTrack?.estimatedElapsed() ?? 0) - newTrack.elapsed) > 2.5 {
+            currentTrack = newTrack
+            onTrackChanged?(newTrack)
+        }
+
+        if cachedArt == nil {
+            fetchYouTubeThumbnail(videoID: videoID, url: snapshot.parsed.thumbnailURL)
+        }
+    }
+
+    private func fetchYouTubeThumbnail(videoID: String, url: URL) {
+        let expectedKey = "yt|\(videoID)"
+        guard expectedKey != lastArtworkKey else { return }
+        lastArtworkKey = expectedKey
+
+        artworkFetchTask?.cancel()
+        artworkFetchTask = Task { @MainActor [weak self] in
+            let fetched: (Data?, IslandColor)? = await Task.detached(priority: .utility) {
+                guard let (data, _) = try? await URLSession.shared.data(from: url) else {
+                    return nil
+                }
+                let resized = DominantColorExtractor.downsampleArtwork(data)
+                let accent = DominantColorExtractor.extractAccent(from: resized)
+                return (resized, accent)
+            }.value
+
+            guard !Task.isCancelled, let self, let (resized, accent) = fetched else { return }
+
+            if self.youtubeArtworkCache.count >= 12, let firstKey = self.youtubeArtworkCache.keys.first {
+                self.youtubeArtworkCache.removeValue(forKey: firstKey)
+            }
+            self.youtubeArtworkCache[videoID] = (resized, accent)
+
+            guard self.activeBrowserSnapshot?.parsed.videoID == videoID,
+                  var track = self.currentTrack,
+                  (track.source == .youtube || track.source == .youtubeMusic) else {
+                return
+            }
+            track.artworkData = resized
+            track.accentColor = accent
+            self.currentTrack = track
+            self.onTrackChanged?(track)
+        }
+    }
+
+    // MARK: - Apple Music & Spotify Handlers
 
     private func handleAppleMusicNotification(_ info: [String: String]) {
         let state = info["Player State"] ?? ""
@@ -124,6 +415,7 @@ public final class MediaService {
             if currentTrack?.source == .appleMusic {
                 currentTrack = nil
                 onTrackChanged?(nil)
+                updateBrowserWatchLoop()
             }
             return
         }
@@ -150,8 +442,10 @@ public final class MediaService {
             accentColor: existingAccent,
             updatedAt: Date()
         )
+        activeBrowserSnapshot = nil
         currentTrack = track
         onTrackChanged?(track)
+        updateBrowserWatchLoop()
 
         refreshAppleMusicPositionAndArtwork(trackKey: "music|\(title)|\(artist)")
     }
@@ -162,6 +456,7 @@ public final class MediaService {
             if currentTrack?.source == .spotify {
                 currentTrack = nil
                 onTrackChanged?(nil)
+                updateBrowserWatchLoop()
             }
             return
         }
@@ -188,8 +483,10 @@ public final class MediaService {
             accentColor: existingAccent,
             updatedAt: Date()
         )
+        activeBrowserSnapshot = nil
         currentTrack = track
         onTrackChanged?(track)
+        updateBrowserWatchLoop()
 
         refreshSpotifyArtwork(trackKey: "spotify|\(title)|\(artist)")
     }
@@ -204,9 +501,10 @@ public final class MediaService {
         onTrackChanged?(track)
     }
 
-    // MARK: - Initial Probe & Artwork Fetching
+    // MARK: - Initial Probe & Native Artwork Fetching
 
-    private func probeRunningPlayersOnce() async {
+    @discardableResult
+    private func probeRunningPlayersOnce() async -> Bool {
         let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
 
         if runningBundles.contains("com.spotify.client") {
@@ -243,7 +541,7 @@ public final class MediaService {
                     if parts.count >= 7, let url = URL(string: parts[6]) {
                         fetchArtworkFromURL(url, expectedKey: "spotify|\(track.title)|\(track.artist)")
                     }
-                    return
+                    return isPlaying
                 }
             }
         }
@@ -279,9 +577,12 @@ public final class MediaService {
                     currentTrack = track
                     onTrackChanged?(track)
                     refreshAppleMusicPositionAndArtwork(trackKey: "music|\(track.title)|\(track.artist)")
+                    return isPlaying
                 }
             }
         }
+
+        return false
     }
 
     private func refreshAppleMusicPositionAndArtwork(trackKey: String) {
@@ -407,27 +708,5 @@ public final class MediaService {
             result[key] = String(describing: v)
         }
         return result
-    }
-
-    /// Universal macOS hardware media key dispatch (works with Chrome, Safari, YouTube, VLC, etc.).
-    private static func sendSystemMediaKey(keyType: Int32) {
-        func post(down: Bool) {
-            let flags = NSEvent.ModifierFlags(rawValue: down ? 0xA00 : 0xB00)
-            let data1 = Int((keyType << 16) | (down ? 0xA00 : 0xB00))
-            guard let event = NSEvent.otherEvent(
-                with: .systemDefined,
-                location: .zero,
-                modifierFlags: flags,
-                timestamp: 0,
-                windowNumber: 0,
-                context: nil,
-                subtype: 8,
-                data1: data1,
-                data2: -1
-            ) else { return }
-            event.cgEvent?.post(tap: .cghidEventTap)
-        }
-        post(down: true)
-        post(down: false)
     }
 }

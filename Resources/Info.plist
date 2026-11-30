@@ -33,7 +33,7 @@
     <key>NSSupportsSuddenTermination</key>
     <false/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>DynamicNoti uses Automation to display and control playback from Apple Music and Spotify inside the Dynamic Island.</string>
+    <string>DynamicNoti uses Automation to display and control playback from Apple Music, Spotify, and YouTube in web browsers (Chrome, Safari, Arc, Brave, Edge) inside the Dynamic Island.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>DynamicNoti detects Bluetooth audio device connections (such as AirPods) to display live connection banners.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>

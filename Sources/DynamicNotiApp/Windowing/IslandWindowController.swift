@@ -10,7 +10,7 @@ public final class IslandWindowController {
     private let panel: IslandPanel
     private let hostingView: PassthroughHostingView<IslandRootView>
     private let interactionMonitor = GlobalInteractionMonitor()
-    private var screenObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     public init(coordinator: IslandCoordinator) {
         self.coordinator = coordinator
@@ -26,26 +26,70 @@ public final class IslandWindowController {
 
     public func show() {
         panel.setFrame(coordinator.geometry.panelFrame, display: true)
-        panel.orderFrontRegardless()
+        if coordinator.preferences.isEnabled {
+            panel.orderFrontRegardless()
+        } else {
+            panel.orderOut(nil)
+        }
         interactionMonitor.start()
 
-        screenObserver = NotificationCenter.default.addObserver(
+        let screenObs = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.coordinator.refreshScreenGeometry()
+                self?.ensurePanelVisibleIfEnabled()
             }
         }
+
+        let activeObs = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.ensurePanelVisibleIfEnabled()
+            }
+        }
+
+        let resignObs = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.ensurePanelVisibleIfEnabled()
+            }
+        }
+
+        let spaceObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.ensurePanelVisibleIfEnabled()
+            }
+        }
+
+        observers = [screenObs, activeObs, resignObs, spaceObs]
+    }
+
+    public func ensurePanelVisibleIfEnabled() {
+        guard coordinator.preferences.isEnabled else { return }
+        panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+        panel.orderFrontRegardless()
     }
 
     public func close() {
         interactionMonitor.stop()
-        if let obs = screenObserver {
+        for obs in observers {
             NotificationCenter.default.removeObserver(obs)
-            screenObserver = nil
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
         }
+        observers.removeAll()
         panel.orderOut(nil)
     }
 
@@ -72,11 +116,24 @@ public final class IslandWindowController {
             self.coordinator.dispatch(.fileDropped)
         }
 
+        hostingView.onMouseActivity = { [weak self] location in
+            self?.interactionMonitor.processPointerLocation(location)
+        }
+
         // Geometry updates from display changes or appearance toggle
         coordinator.onGeometryUpdated = { [weak self] newGeo in
             guard let self else { return }
             self.panel.setFrame(newGeo.panelFrame, display: true)
             self.hostingView.frame = NSRect(origin: .zero, size: newGeo.panelSize)
+        }
+
+        coordinator.onPanelVisibilityChanged = { [weak self] visible in
+            guard let self else { return }
+            if visible {
+                self.panel.orderFrontRegardless()
+            } else {
+                self.panel.orderOut(nil)
+            }
         }
 
         // Global mouse hover, drag-near-notch, Escape & Option+Space hotkey
@@ -92,13 +149,25 @@ public final class IslandWindowController {
         interactionMonitor.isExpandedProvider = { [weak self] in
             self?.coordinator.phase.isExpanded ?? false
         }
+        interactionMonitor.isHiddenProvider = { [weak self] in
+            !(self?.coordinator.phase.isVisible ?? false)
+        }
+        interactionMonitor.onTopEdgeApproachedWhileHidden = { [weak self] in
+            // Self-heal if fullscreen state became stale after a system permission dialog closed
+            self?.coordinator.fullscreenMonitor.evaluateNow()
+        }
         interactionMonitor.isDragTargetProvider = { [weak self] in
             if case .dragTarget = self?.coordinator.phase { return true }
             return false
         }
         interactionMonitor.triggerZoneProvider = { [weak self] in
             guard let self else { return .zero }
-            let dims = self.coordinator.currentDimensions
+            let effectivePhase = self.coordinator.phase.isVisible ? self.coordinator.phase : .idle
+            let dims = NotchGeometryCalculator.dimensions(
+                for: effectivePhase,
+                geometry: self.coordinator.geometry,
+                hasDualActivities: self.coordinator.liveActivities.hasDualActivities
+            )
             return self.coordinator.geometry.topHoverTriggerZone(for: dims, horizontalSlack: 18, verticalSlack: 10)
         }
         interactionMonitor.activeExpandedZoneProvider = { [weak self] in

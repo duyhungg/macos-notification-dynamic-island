@@ -10,6 +10,9 @@ public final class PassthroughHostingView<Content: View>: NSHostingView<Content>
     public var onDragEnteredPanel: (() -> Void)?
     public var onDragExitedPanel: (() -> Void)?
     public var onFilesDropped: (([URL]) -> Void)?
+    public var onMouseActivity: ((NSPoint) -> Void)?
+
+    private var trackingAreaRef: NSTrackingArea?
 
     public required init(rootView: Content) {
         super.init(rootView: rootView)
@@ -19,6 +22,36 @@ public final class PassthroughHostingView<Content: View>: NSHostingView<Content>
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    public override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onMouseActivity?(NSEvent.mouseLocation)
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMouseActivity?(NSEvent.mouseLocation)
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onMouseActivity?(NSEvent.mouseLocation)
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {

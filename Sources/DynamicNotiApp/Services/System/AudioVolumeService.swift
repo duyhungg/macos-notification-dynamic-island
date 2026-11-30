@@ -9,11 +9,13 @@ import Foundation
 public final class AudioVolumeService {
     public var onVolumeChanged: ((Double, Bool) -> Void)?
     public var onMicrophoneActiveChanged: ((Bool) -> Void)?
+    public var onAudioOutputActiveChanged: ((Bool) -> Void)?
     public var onOutputDevicesChanged: (([AudioOutputDevice]) -> Void)?
 
     public private(set) var currentVolume: Double = 0.5
     public private(set) var isMuted: Bool = false
     public private(set) var isMicrophoneActive: Bool = false
+    public private(set) var isAudioOutputActive: Bool = false
     public private(set) var outputDevices: [AudioOutputDevice] = []
 
     private let listenerQueue = DispatchQueue(label: "com.duyhung.dynamicnoti.coreaudio")
@@ -26,6 +28,7 @@ public final class AudioVolumeService {
     private var devicesListBlock: AudioObjectPropertyListenerBlock?
     private var volumeBlock: AudioObjectPropertyListenerBlock?
     private var muteBlock: AudioObjectPropertyListenerBlock?
+    private var outputRunningBlock: AudioObjectPropertyListenerBlock?
     private var micBlocks: [AudioDeviceID: AudioObjectPropertyListenerBlock] = [:]
 
     public init() {}
@@ -39,6 +42,7 @@ public final class AudioVolumeService {
         readVolumeState(emitHUD: false)
         hasPrimedInitialVolume = true
         refreshMicrophoneState()
+        refreshOutputRunningState()
     }
 
     public func stop() {
@@ -109,6 +113,16 @@ public final class AudioVolumeService {
 
     // MARK: - Listeners
 
+    /// Builds a CoreAudio property listener block outside @MainActor so Swift 6
+    /// never asserts MainActor execution on the background CoreAudio listener queue.
+    private nonisolated static func makePropertyBlock(
+        _ action: @escaping @Sendable () -> Void
+    ) -> AudioObjectPropertyListenerBlock {
+        { _, _ in
+            action()
+        }
+    }
+
     private func attachSystemListeners() {
         let systemObj = AudioObjectID(kAudioObjectSystemObject)
 
@@ -117,7 +131,7 @@ public final class AudioVolumeService {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        let defBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let defBlock = Self.makePropertyBlock { [weak self] in
             Task { @MainActor in
                 self?.refreshDevicesAndAttach()
                 self?.readVolumeState(emitHUD: true)
@@ -131,7 +145,7 @@ public final class AudioVolumeService {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        let devBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        let devBlock = Self.makePropertyBlock { [weak self] in
             Task { @MainActor in
                 self?.refreshDevicesAndAttach()
             }
@@ -187,7 +201,7 @@ public final class AudioVolumeService {
             mElement: kAudioObjectPropertyElementMain
         )
         if AudioObjectHasProperty(deviceID, &volAddr) {
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            let block = Self.makePropertyBlock { [weak self] in
                 Task { @MainActor in
                     self?.readVolumeState(emitHUD: true)
                 }
@@ -202,7 +216,7 @@ public final class AudioVolumeService {
             mElement: kAudioObjectPropertyElementMain
         )
         if AudioObjectHasProperty(deviceID, &muteAddr) {
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            let block = Self.makePropertyBlock { [weak self] in
                 Task { @MainActor in
                     self?.readVolumeState(emitHUD: true)
                 }
@@ -210,6 +224,22 @@ public final class AudioVolumeService {
             muteBlock = block
             AudioObjectAddPropertyListenerBlock(deviceID, &muteAddr, listenerQueue, block)
         }
+
+        var runningAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectHasProperty(deviceID, &runningAddr) {
+            let block = Self.makePropertyBlock { [weak self] in
+                Task { @MainActor in
+                    self?.refreshOutputRunningState()
+                }
+            }
+            outputRunningBlock = block
+            AudioObjectAddPropertyListenerBlock(deviceID, &runningAddr, listenerQueue, block)
+        }
+        refreshOutputRunningState()
     }
 
     private func detachOutputDeviceListeners() {
@@ -232,6 +262,15 @@ public final class AudioVolumeService {
             AudioObjectRemovePropertyListenerBlock(observedOutputDeviceID, &addr, listenerQueue, block)
             muteBlock = nil
         }
+        if let block = outputRunningBlock {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(observedOutputDeviceID, &addr, listenerQueue, block)
+            outputRunningBlock = nil
+        }
         observedOutputDeviceID = kAudioObjectUnknown
     }
 
@@ -246,7 +285,7 @@ public final class AudioVolumeService {
                 mElement: kAudioObjectPropertyElementMain
             )
             guard AudioObjectHasProperty(deviceID, &addr) else { continue }
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            let block = Self.makePropertyBlock { [weak self] in
                 Task { @MainActor in
                     self?.refreshMicrophoneState()
                 }
@@ -304,6 +343,28 @@ public final class AudioVolumeService {
         if active != isMicrophoneActive {
             isMicrophoneActive = active
             onMicrophoneActiveChanged?(active)
+        }
+    }
+
+    private func refreshOutputRunningState() {
+        let deviceID = Self.defaultOutputDeviceID()
+        var active = false
+        if deviceID != kAudioObjectUnknown {
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            var isRunning: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            let status = AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &isRunning)
+            if status == noErr && isRunning != 0 {
+                active = true
+            }
+        }
+        if active != isAudioOutputActive {
+            isAudioOutputActive = active
+            onAudioOutputActiveChanged?(active)
         }
     }
 

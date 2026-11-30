@@ -5,29 +5,49 @@ import SwiftUI
 /// Native macOS Settings window for DynamicNoti.
 public struct SettingsView: View {
     @Bindable var coordinator: IslandCoordinator
+    public var onClose: (() -> Void)?
 
-    public init(coordinator: IslandCoordinator) {
+    public init(coordinator: IslandCoordinator, onClose: (() -> Void)? = nil) {
         self.coordinator = coordinator
+        self.onClose = onClose
     }
 
     public var body: some View {
-        TabView {
-            generalTab
-                .tabItem {
-                    Label("General", systemImage: "gearshape")
-                }
+        VStack(spacing: 0) {
+            TabView {
+                generalTab
+                    .tabItem {
+                        Label("General", systemImage: "gearshape")
+                    }
 
-            modulesTab
-                .tabItem {
-                    Label("Modules", systemImage: "square.grid.2x2")
-                }
+                modulesTab
+                    .tabItem {
+                        Label("Modules", systemImage: "square.grid.2x2")
+                    }
 
-            developerTab
-                .tabItem {
-                    Label("Developer API", systemImage: "terminal")
+                developerTab
+                    .tabItem {
+                        Label("Developer API", systemImage: "terminal")
+                    }
+            }
+
+            Divider()
+
+            HStack {
+                Text("DynamicNoti 1.0")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Close") {
+                    onClose?()
                 }
+                .keyboardShortcut(.cancelAction)
+                .controlSize(.regular)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
         }
-        .frame(width: 500, height: 390)
+        .frame(width: 520, height: 450)
     }
 
     private var generalTab: some View {
@@ -97,7 +117,7 @@ public struct SettingsView: View {
             }
 
             Section("Expanded Island Modules") {
-                Toggle("Now Playing Media Player (Music / Spotify / System)", isOn: $coordinator.preferences.enableMediaModule)
+                Toggle("Now Playing Media Player (Music / Spotify / YouTube)", isOn: $coordinator.preferences.enableMediaModule)
                 Toggle("Live Timer, Pomodoro & Stopwatch", isOn: $coordinator.preferences.enableTimerModule)
                 Toggle("File Drop Shelf & AirDrop Tray", isOn: $coordinator.preferences.enableFileShelf)
                 Toggle("Upcoming Calendar Meetings", isOn: $coordinator.preferences.enableCalendarModule)
@@ -149,6 +169,18 @@ public struct SettingsView: View {
 
             Section("System Permissions") {
                 HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Accessibility (YouTube / Browser Media Keys)")
+                        Text(MediaKeyDispatcher.hasAccessibilityAccess ? "Granted — Pause / Next / Prev ready" : "Needed unless Browser JS from Apple Events is enabled")
+                            .font(.caption2)
+                            .foregroundStyle(MediaKeyDispatcher.hasAccessibilityAccess ? .green : .secondary)
+                    }
+                    Spacer()
+                    Button("Open Settings") {
+                        openPrivacy("Privacy_Accessibility")
+                    }
+                }
+                HStack {
                     Text("Calendar Events")
                     Spacer()
                     Button("Open Settings") {
@@ -163,7 +195,7 @@ public struct SettingsView: View {
                     }
                 }
                 HStack {
-                    Text("Automation (Music / Spotify)")
+                    Text("Automation (Music / Spotify / Browsers)")
                     Spacer()
                     Button("Open Settings") {
                         openPrivacy("Privacy_Automation")

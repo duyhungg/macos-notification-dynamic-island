@@ -26,7 +26,7 @@ public final class BluetoothService: NSObject {
         notificationRef = nil
     }
 
-    @objc private func handleDeviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
+    @objc nonisolated private func handleDeviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         let name = device.name ?? "Bluetooth Device"
         let symbol = Self.symbol(for: name)
         let address = device.addressString ?? ""
@@ -39,7 +39,7 @@ public final class BluetoothService: NSObject {
         }
     }
 
-    private static func symbol(for name: String) -> String {
+    private nonisolated static func symbol(for name: String) -> String {
         let lower = name.lowercased()
         if lower.contains("airpods pro") { return "airpodspro" }
         if lower.contains("airpods max") { return "airpodsmax" }

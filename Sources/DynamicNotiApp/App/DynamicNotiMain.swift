@@ -4,7 +4,9 @@ import SwiftUI
 
 @main
 @MainActor
-public final class DynamicNotiMain: NSObject, NSApplicationDelegate {
+public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private static let sharedDelegate = DynamicNotiMain()
+
     private var coordinator: IslandCoordinator?
     private var windowController: IslandWindowController?
     private var menuBarController: MenuBarController?
@@ -12,13 +14,14 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate {
 
     public static func main() {
         let app = NSApplication.shared
-        let delegate = DynamicNotiMain()
-        app.delegate = delegate
+        app.delegate = sharedDelegate
         app.setActivationPolicy(.accessory)
         app.run()
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        installMainMenu()
+
         let coordinator = IslandCoordinator()
         self.coordinator = coordinator
 
@@ -58,28 +61,109 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate {
         }
     }
 
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     public func applicationWillTerminate(_ notification: Notification) {
         windowController?.close()
         coordinator?.stopServices()
     }
 
+    // MARK: - Settings Window
+
     private func showSettingsWindow() {
         guard let coordinator else { return }
 
+        // Collapse expanded island so it never obstructs Settings
+        coordinator.collapse()
+
+        // Temporarily elevate activation policy so Settings gets full native macOS
+        // window activation, working traffic-light close button, and Cmd+W support.
+        NSApplication.shared.setActivationPolicy(.regular)
+
         if let existing = settingsWindow {
             existing.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            existing.orderFrontRegardless()
+            NSApplication.shared.activate()
             return
         }
 
-        let hosting = NSHostingController(rootView: SettingsView(coordinator: coordinator))
-        let window = NSWindow(contentViewController: hosting)
+        let contentView = SettingsView(coordinator: coordinator) { [weak self] in
+            self?.closeSettingsWindow()
+        }
+        let hostingView = NSHostingView(rootView: contentView)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 450),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
         window.title = "DynamicNoti Settings"
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.center()
+        window.contentView = hostingView
+        window.delegate = self
         window.isReleasedWhenClosed = false
+        window.center()
         window.makeKeyAndOrderFront(nil)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
+        NSApplication.shared.activate()
         self.settingsWindow = window
+    }
+
+    private func closeSettingsWindow() {
+        settingsWindow?.close()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        true
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        if let closed = notification.object as? NSWindow, closed === settingsWindow {
+            // Return cleanly to Menu Bar accessory mode once Settings closes
+            NSApplication.shared.setActivationPolicy(.accessory)
+            windowController?.ensurePanelVisibleIfEnabled()
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                self?.windowController?.ensurePanelVisibleIfEnabled()
+            }
+        }
+    }
+
+    // MARK: - Standard macOS Menu Bar (enables Cmd+W, Cmd+Q, Cmd+C/V)
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit DynamicNoti", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApplication.shared.mainMenu = mainMenu
+    }
+
+    @objc private func openSettingsFromMenu() {
+        showSettingsWindow()
     }
 }

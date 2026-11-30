@@ -7,7 +7,7 @@ import Foundation
 /// tears down AVCaptureSession immediately upon collapse or tab switch.
 @MainActor
 public final class CameraMirrorService {
-    public enum CameraStatus: Equatable {
+    public enum CameraStatus: Equatable, Sendable {
         case idle
         case requestingPermission
         case running
@@ -16,29 +16,33 @@ public final class CameraMirrorService {
     }
 
     public var onStatusChanged: ((CameraStatus) -> Void)?
+    public var onPermissionJustGranted: (() -> Void)?
     public private(set) var status: CameraStatus = .idle
     public let session = AVCaptureSession()
 
     private let sessionQueue = DispatchQueue(label: "com.duyhung.dynamicnoti.camera")
     private var isConfigured = false
+    private var wantsPreview = false
 
     public init() {}
 
     public func startPreview() {
+        wantsPreview = true
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
         switch auth {
         case .authorized:
             configureAndStart()
         case .notDetermined:
             updateStatus(.requestingPermission)
-            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                Task { @MainActor in
-                    guard let self else { return }
-                    if granted {
-                        self.configureAndStart()
-                    } else {
-                        self.updateStatus(.denied)
-                    }
+            Task { @MainActor [weak self] in
+                let granted = await Self.requestVideoAccessOffActor()
+                guard let self else { return }
+                if granted {
+                    self.wantsPreview = true
+                    self.onPermissionJustGranted?()
+                    self.configureAndStart()
+                } else {
+                    self.updateStatus(.denied)
                 }
             }
         case .denied, .restricted:
@@ -49,12 +53,8 @@ public final class CameraMirrorService {
     }
 
     public func stopPreview() {
-        let captureSession = session
-        sessionQueue.async {
-            if captureSession.isRunning {
-                captureSession.stopRunning()
-            }
-        }
+        wantsPreview = false
+        Self.stopSessionOffActor(session: session, queue: sessionQueue)
         if status == .running || status == .requestingPermission {
             updateStatus(.idle)
         }
@@ -63,38 +63,23 @@ public final class CameraMirrorService {
     private func configureAndStart() {
         let captureSession = session
         let alreadyConfigured = isConfigured
-        sessionQueue.async { [weak self] in
-            var configuredNow = alreadyConfigured
-            var finalStatus: CameraStatus = .running
+        let queue = sessionQueue
 
-            if !alreadyConfigured {
-                captureSession.beginConfiguration()
-                captureSession.sessionPreset = .medium
-
-                if let device = AVCaptureDevice.default(for: .video),
-                   let input = try? AVCaptureDeviceInput(device: device),
-                   captureSession.canAddInput(input) {
-                    captureSession.addInput(input)
-                    captureSession.commitConfiguration()
-                    configuredNow = true
-                } else {
-                    captureSession.commitConfiguration()
-                    finalStatus = .unavailable
-                }
+        Task { @MainActor [weak self] in
+            let (didConfigure, finalStatus) = await Self.configureAndStartOffActor(
+                session: captureSession,
+                alreadyConfigured: alreadyConfigured,
+                queue: queue
+            )
+            guard let self else { return }
+            if didConfigure {
+                self.isConfigured = true
             }
-
-            if finalStatus == .running && !captureSession.isRunning {
-                captureSession.startRunning()
-            }
-
-            let didConfigure = configuredNow
-            let statusResult = finalStatus
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if didConfigure {
-                    self.isConfigured = true
-                }
-                self.updateStatus(statusResult)
+            if self.wantsPreview {
+                self.updateStatus(finalStatus)
+            } else {
+                Self.stopSessionOffActor(session: captureSession, queue: queue)
+                self.updateStatus(.idle)
             }
         }
     }
@@ -102,5 +87,58 @@ public final class CameraMirrorService {
     private func updateStatus(_ newStatus: CameraStatus) {
         status = newStatus
         onStatusChanged?(newStatus)
+    }
+
+    // MARK: - Non-Isolated AVFoundation Workers (Swift 6 safe)
+
+    private nonisolated static func requestVideoAccessOffActor() async -> Bool {
+        await withCheckedContinuation { continuation in
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                continuation.resume(returning: granted)
+            }
+        }
+    }
+
+    private nonisolated static func stopSessionOffActor(session: AVCaptureSession, queue: DispatchQueue) {
+        queue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
+    }
+
+    private nonisolated static func configureAndStartOffActor(
+        session: AVCaptureSession,
+        alreadyConfigured: Bool,
+        queue: DispatchQueue
+    ) async -> (Bool, CameraStatus) {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                var configuredNow = alreadyConfigured
+                var finalStatus: CameraStatus = .running
+
+                if !alreadyConfigured {
+                    session.beginConfiguration()
+                    session.sessionPreset = .medium
+
+                    if let device = AVCaptureDevice.default(for: .video),
+                       let input = try? AVCaptureDeviceInput(device: device),
+                       session.canAddInput(input) {
+                        session.addInput(input)
+                        session.commitConfiguration()
+                        configuredNow = true
+                    } else {
+                        session.commitConfiguration()
+                        finalStatus = .unavailable
+                    }
+                }
+
+                if finalStatus == .running && !session.isRunning {
+                    session.startRunning()
+                }
+
+                continuation.resume(returning: (configuredNow, finalStatus))
+            }
+        }
     }
 }

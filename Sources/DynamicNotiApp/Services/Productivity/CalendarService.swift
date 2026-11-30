@@ -1,5 +1,5 @@
 import DynamicNotiCore
-import EventKit
+@preconcurrency import EventKit
 import Foundation
 
 /// EventKit-powered upcoming meeting monitor with automatic video-call link detection
@@ -14,6 +14,7 @@ public final class CalendarService {
 
     public var onEventsChanged: (([CalendarEventItem]) -> Void)?
     public var onAccessStateChanged: ((AccessState) -> Void)?
+    public var onPermissionJustGranted: (() -> Void)?
 
     public private(set) var events: [CalendarEventItem] = []
     public private(set) var accessState: AccessState = .notDetermined
@@ -42,15 +43,26 @@ public final class CalendarService {
     }
 
     public func requestAccess() {
-        store.requestFullAccessToEvents { [weak self] granted, _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.accessState = granted ? .authorized : .denied
-                self.onAccessStateChanged?(self.accessState)
-                if granted {
-                    self.beginObserving()
-                    self.refreshEvents()
-                }
+        let eventStore = store
+        Task { @MainActor [weak self] in
+            let granted = await Self.requestFullAccessOffActor(store: eventStore)
+            guard let self else { return }
+            self.accessState = granted ? .authorized : .denied
+            self.onAccessStateChanged?(self.accessState)
+            if granted {
+                self.beginObserving()
+                self.refreshEvents()
+                self.onPermissionJustGranted?()
+            }
+        }
+    }
+
+    /// Runs outside @MainActor so Swift 6 does not inject a MainActor runtime assertion
+    /// into EventKit's background XPC completion queue.
+    private nonisolated static func requestFullAccessOffActor(store: EKEventStore) async -> Bool {
+        await withCheckedContinuation { continuation in
+            store.requestFullAccessToEvents { granted, _ in
+                continuation.resume(returning: granted)
             }
         }
     }
@@ -112,7 +124,6 @@ public final class CalendarService {
             }
         }
 
-        // Low-frequency refresh every 5 minutes to keep countdown ordering fresh
         refreshTask?.cancel()
         refreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {

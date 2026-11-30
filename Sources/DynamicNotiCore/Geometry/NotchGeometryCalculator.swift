@@ -38,7 +38,7 @@ public struct ScreenDescriptor: Sendable, Equatable {
     }
 
     public var hasPhysicalNotch: Bool {
-        safeAreaTop > 0 && auxiliaryTopLeftWidth > 0 && auxiliaryTopRightWidth > 0
+        safeAreaTop > 0
     }
 }
 
@@ -91,6 +91,18 @@ public struct NotchGeometry: Sendable, Equatable {
         self.panelFrame = panelFrame
     }
 
+    /// Vertical height occupied by the hardware camera notch at top-center.
+    /// Zero on non-notch / floating displays.
+    public var topSafeInset: CGFloat {
+        usesNotchAttachment ? notchHeight : 0
+    }
+
+    /// Horizontal center dead zone inside the top notch strip (physical notch width + bezel safety buffer).
+    /// No text, icons, or interactive controls should be placed within this center span when y < topSafeInset.
+    public var notchDeadZoneWidth: CGFloat {
+        usesNotchAttachment ? (notchWidth + 16) : 0
+    }
+
     /// Computes exact pill rect inside panel coordinate space (origin top-left in SwiftUI).
     public func pillRectInSwiftUI(for dimensions: IslandVisualDimensions) -> CGRect {
         let earPadding: CGFloat = dimensions.usesConcaveEars ? 14 : 0
@@ -125,8 +137,8 @@ public struct NotchGeometry: Sendable, Equatable {
 }
 
 public enum NotchGeometryCalculator {
-    public static let maxPanelWidth: CGFloat = 580
-    public static let maxPanelHeight: CGFloat = 250
+    public static let maxPanelWidth: CGFloat = 640
+    public static let maxPanelHeight: CGFloat = 330
 
     public static func calculate(
         for screen: ScreenDescriptor,
@@ -144,21 +156,26 @@ public enum NotchGeometryCalculator {
 
         let computedNotchWidth: CGFloat
         if screen.hasPhysicalNotch {
-            let gap = screen.frame.width - screen.auxiliaryTopLeftWidth - screen.auxiliaryTopRightWidth
-            computedNotchWidth = min(max(gap, 148), 260)
+            if screen.auxiliaryTopLeftWidth > 0 && screen.auxiliaryTopRightWidth > 0 {
+                let gap = screen.frame.width - screen.auxiliaryTopLeftWidth - screen.auxiliaryTopRightWidth
+                computedNotchWidth = min(max(gap, 148), 320)
+            } else {
+                // Defensive safe width when macOS temporarily omits auxiliary areas
+                computedNotchWidth = 216
+            }
         } else {
-            computedNotchWidth = usesNotchAttachment ? 186 : 156
+            computedNotchWidth = usesNotchAttachment ? 190 : 156
         }
 
         let computedNotchHeight: CGFloat
         if screen.hasPhysicalNotch {
-            computedNotchHeight = min(max(screen.safeAreaTop, 30), 42)
+            computedNotchHeight = min(max(screen.safeAreaTop, 30), 54)
         } else {
             computedNotchHeight = usesNotchAttachment ? 32 : 28
         }
 
         let panelWidth = min(maxPanelWidth, screen.frame.width - 24)
-        let panelHeight = min(maxPanelHeight, screen.frame.height * 0.45)
+        let panelHeight = min(maxPanelHeight, screen.frame.height * 0.52)
         let panelX = screen.frame.midX - (panelWidth / 2.0)
         let panelY = screen.frame.maxY - panelHeight
 
@@ -181,6 +198,9 @@ public enum NotchGeometryCalculator {
         let floatingTopOffset: CGFloat = attached ? 0 : 8
         let baseWidth = geometry.notchWidth
         let baseHeight = geometry.notchHeight
+        let safeTop = geometry.topSafeInset
+        let maxContentWidth = geometry.panelSize.width - 40
+        let maxContentHeight = geometry.panelSize.height - 28
 
         switch phase {
         case .hidden:
@@ -204,10 +224,12 @@ public enum NotchGeometryCalculator {
             )
 
         case .compact:
-            let extraWings: CGFloat = hasDualActivities ? 156 : 112
+            // Guarantee generous left & right visible wings strictly outside notchDeadZoneWidth
+            let wingSpan: CGFloat = hasDualActivities ? 190 : 136
+            let targetWidth = attached ? (geometry.notchDeadZoneWidth + wingSpan) : (baseWidth + wingSpan)
             let height = max(baseHeight + 2, 34)
             return IslandVisualDimensions(
-                width: min(baseWidth + extraWings, geometry.panelSize.width - 48),
+                width: min(targetWidth, maxContentWidth),
                 height: height,
                 topCornerRadius: attached ? 0 : height / 2,
                 bottomCornerRadius: attached ? 15 : height / 2,
@@ -216,26 +238,37 @@ public enum NotchGeometryCalculator {
             )
 
         case .transientHUD(let hud):
-            let extra: CGFloat
             switch hud {
-            case .volume: extra = 148
-            case .battery: extra = 152
-            case .bluetooth: extra = 186
-            case .customToast: extra = 204
+            case .volume, .battery:
+                // Split-wing inline HUD flanking the hardware notch with >= 112pt clear space on each side
+                let targetWidth = attached ? (geometry.notchDeadZoneWidth + 236) : 336
+                let height = max(baseHeight + 4, 38)
+                return IslandVisualDimensions(
+                    width: min(targetWidth, maxContentWidth),
+                    height: height,
+                    topCornerRadius: attached ? 0 : height / 2,
+                    bottomCornerRadius: attached ? 16 : height / 2,
+                    topOffset: floatingTopOffset,
+                    usesConcaveEars: attached
+                )
+
+            case .bluetooth, .customToast:
+                // Text-rich HUDs drop below the hardware notch so titles/subtitles are NEVER obstructed
+                let targetWidth = attached ? max(geometry.notchDeadZoneWidth + 140, 360) : 356
+                let height = attached ? (safeTop + 54) : 52
+                return IslandVisualDimensions(
+                    width: min(targetWidth, maxContentWidth),
+                    height: min(height, maxContentHeight),
+                    topCornerRadius: attached ? 0 : 22,
+                    bottomCornerRadius: 22,
+                    topOffset: floatingTopOffset,
+                    usesConcaveEars: attached
+                )
             }
-            let height = max(baseHeight + 8, 42)
-            return IslandVisualDimensions(
-                width: min(baseWidth + extra, geometry.panelSize.width - 40),
-                height: height,
-                topCornerRadius: attached ? 0 : height / 2,
-                bottomCornerRadius: attached ? 18 : height / 2,
-                topOffset: floatingTopOffset,
-                usesConcaveEars: attached
-            )
 
         case .dragTarget:
-            let width = min(440, geometry.panelSize.width - 40)
-            let height: CGFloat = 152
+            let width = min(max(geometry.notchDeadZoneWidth + 210, 456), maxContentWidth)
+            let height = min(safeTop + 146, maxContentHeight)
             return IslandVisualDimensions(
                 width: width,
                 height: height,
@@ -246,28 +279,35 @@ public enum NotchGeometryCalculator {
             )
 
         case .expanded(let tab):
-            let targetWidth: CGFloat
-            let targetHeight: CGFloat
+            // Ensure width accommodates physical notch + generous left/right header flanks,
+            // and height includes topSafeInset so tabs and widget content sit 100% below the hardware notch.
+            let baseDeckWidth: CGFloat
+            let baseDeckHeight: CGFloat
             switch tab {
             case .media:
-                targetWidth = 496
-                targetHeight = 196
+                baseDeckWidth = 516
+                baseDeckHeight = 202
             case .timer:
-                targetWidth = 468
-                targetHeight = 188
+                baseDeckWidth = 492
+                baseDeckHeight = 194
             case .shelf:
-                targetWidth = 496
-                targetHeight = 202
+                baseDeckWidth = 516
+                baseDeckHeight = 208
             case .calendar:
-                targetWidth = 484
-                targetHeight = 196
+                baseDeckWidth = 504
+                baseDeckHeight = 202
             case .mirror:
-                targetWidth = 472
-                targetHeight = 212
+                baseDeckWidth = 496
+                baseDeckHeight = 216
             }
+
+            let minWidthForNotch = attached ? (geometry.notchDeadZoneWidth + 220) : baseDeckWidth
+            let finalWidth = min(max(baseDeckWidth, minWidthForNotch), maxContentWidth)
+            let finalHeight = min(baseDeckHeight + safeTop, maxContentHeight)
+
             return IslandVisualDimensions(
-                width: min(targetWidth, geometry.panelSize.width - 36),
-                height: min(targetHeight, geometry.panelSize.height - 16),
+                width: finalWidth,
+                height: finalHeight,
                 topCornerRadius: attached ? 0 : 30,
                 bottomCornerRadius: 30,
                 topOffset: floatingTopOffset,

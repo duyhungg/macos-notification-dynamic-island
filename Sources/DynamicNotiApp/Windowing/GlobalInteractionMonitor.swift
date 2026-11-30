@@ -3,8 +3,10 @@ import Carbon
 import DynamicNotiCore
 import Foundation
 
-/// Monitors global mouse hover dwell near the notch, file drags approaching the top edge,
+/// Monitors mouse hover dwell near the notch, file drags approaching the top edge,
 /// Escape dismissal, and the global Carbon hotkey (Option + Space) with zero Accessibility requirement.
+/// Handles BOTH inactive-app state (via global monitor) and active-app state (e.g., right after
+/// granting Calendar/Camera TCC permissions or closing Settings, via tracking area + active-state poll).
 @MainActor
 public final class GlobalInteractionMonitor {
     public var onHoverDwell: (() -> Void)?
@@ -14,11 +16,13 @@ public final class GlobalInteractionMonitor {
     public var onHotkeyTriggered: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
     public var onScreenCursorChanged: (() -> Void)?
+    public var onTopEdgeApproachedWhileHidden: (() -> Void)?
 
     public var hoverEnabledProvider: () -> Bool = { true }
     public var hoverDwellMsProvider: () -> Int = { 180 }
     public var dragShelfEnabledProvider: () -> Bool = { true }
     public var isExpandedProvider: () -> Bool = { false }
+    public var isHiddenProvider: () -> Bool = { false }
     public var isDragTargetProvider: () -> Bool = { false }
     public var triggerZoneProvider: () -> CGRect = { .zero }
     public var activeExpandedZoneProvider: () -> CGRect = { .zero }
@@ -28,12 +32,16 @@ public final class GlobalInteractionMonitor {
     private var globalDragMonitor: Any?
     private var globalMouseUpMonitor: Any?
     private var localKeyMonitor: Any?
+    private var appActiveObserver: NSObjectProtocol?
+    private var appResignObserver: NSObjectProtocol?
 
     private var dwellTask: Task<Void, Never>?
     private var exitGraceTask: Task<Void, Never>?
+    private var activeAppPollTask: Task<Void, Never>?
     private var isPointerInZone = false
     private var isDraggingInZone = false
     private var lastDisplayID: UInt32 = 0
+    private var lastPolledLocation: NSPoint = .zero
 
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
@@ -45,13 +53,13 @@ public final class GlobalInteractionMonitor {
 
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] _ in
             Task { @MainActor in
-                self?.handleMouseMoved(location: NSEvent.mouseLocation)
+                self?.processPointerLocation(NSEvent.mouseLocation)
             }
         }
 
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
             Task { @MainActor in
-                self?.handleMouseMoved(location: NSEvent.mouseLocation)
+                self?.processPointerLocation(NSEvent.mouseLocation)
             }
             return event
         }
@@ -77,6 +85,34 @@ public final class GlobalInteractionMonitor {
             return event
         }
 
+        // When DynamicNoti becomes the active app (e.g., right after clicking "Allow" on a macOS
+        // Calendar/Camera permission prompt), addGlobalMonitorForEvents pauses because events belong
+        // to our own app and IslandPanel is non-activating (canBecomeKey == false).
+        // Running a lightweight 80ms cursor poll strictly while NSApp.isActive eliminates that blind spot.
+        appActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.startActiveAppPointerPoll()
+            }
+        }
+
+        appResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.stopActiveAppPointerPoll()
+            }
+        }
+
+        if NSApplication.shared.isActive {
+            startActiveAppPointerPoll()
+        }
+
         registerGlobalHotkey()
     }
 
@@ -86,12 +122,16 @@ public final class GlobalInteractionMonitor {
         if let m = globalDragMonitor { NSEvent.removeMonitor(m); globalDragMonitor = nil }
         if let m = globalMouseUpMonitor { NSEvent.removeMonitor(m); globalMouseUpMonitor = nil }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
+        if let o = appActiveObserver { NotificationCenter.default.removeObserver(o); appActiveObserver = nil }
+        if let o = appResignObserver { NotificationCenter.default.removeObserver(o); appResignObserver = nil }
         dwellTask?.cancel()
         exitGraceTask?.cancel()
+        stopActiveAppPointerPoll()
         unregisterGlobalHotkey()
     }
 
-    private func handleMouseMoved(location: NSPoint) {
+    /// Entry point also called directly from PassthroughHostingView's `.activeAlways` NSTrackingArea.
+    public func processPointerLocation(_ location: NSPoint) {
         // Check if cursor switched displays (for Active Screen mode)
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(location) }) {
             let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -104,6 +144,10 @@ public final class GlobalInteractionMonitor {
         let expanded = isExpandedProvider()
         let activeZone = expanded ? activeExpandedZoneProvider() : triggerZoneProvider()
         let inside = activeZone.contains(location)
+
+        if inside && isHiddenProvider() {
+            onTopEdgeApproachedWhileHidden?()
+        }
 
         if inside {
             exitGraceTask?.cancel()
@@ -139,6 +183,31 @@ public final class GlobalInteractionMonitor {
         }
     }
 
+    private func startActiveAppPointerPoll() {
+        guard activeAppPollTask == nil else { return }
+        lastPolledLocation = .zero
+        activeAppPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                guard !Task.isCancelled, let self else { break }
+                if !NSApplication.shared.isActive {
+                    break
+                }
+                let loc = NSEvent.mouseLocation
+                if abs(loc.x - self.lastPolledLocation.x) > 0.5 || abs(loc.y - self.lastPolledLocation.y) > 0.5 {
+                    self.lastPolledLocation = loc
+                    self.processPointerLocation(loc)
+                }
+            }
+            self?.activeAppPollTask = nil
+        }
+    }
+
+    private func stopActiveAppPointerPoll() {
+        activeAppPollTask?.cancel()
+        activeAppPollTask = nil
+    }
+
     private func handleMouseDragged(location: NSPoint) {
         guard dragShelfEnabledProvider() else { return }
         let pasteboard = NSPasteboard(name: .drag)
@@ -164,7 +233,6 @@ public final class GlobalInteractionMonitor {
         if isDraggingInZone {
             isDraggingInZone = false
             if isDragTargetProvider() {
-                // Delay slightly so performDragOperation fires first if user dropped onto panel
                 Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 140_000_000)
                     guard let self, self.isDragTargetProvider() else { return }
@@ -199,7 +267,6 @@ public final class GlobalInteractionMonitor {
             &eventHandlerRef
         )
 
-        // Option + Space (kVK_Space = 49, optionKey = 2048)
         let hotKeyID = EventHotKeyID(signature: OSType(0x444E5449), id: 1) // 'DNTI'
         RegisterEventHotKey(
             UInt32(kVK_Space),

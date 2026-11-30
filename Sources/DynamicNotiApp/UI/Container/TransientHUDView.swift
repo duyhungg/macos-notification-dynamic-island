@@ -2,15 +2,16 @@ import DynamicNotiCore
 import SwiftUI
 
 /// Transient hardware & system event banners (Volume, Battery, AirPods/Bluetooth, Custom Toast).
+/// Respects hardware notch dead-zone on all MacBook models:
+/// - Inline meters (Volume, Battery) split strictly into left & right wings outside `notchDeadZoneWidth`.
+/// - Text-rich banners (Bluetooth, Toast) render cleanly below `topSafeInset` so text is never obscured.
 public struct TransientHUDView: View {
     public let hud: SystemHUDKind
-    public let notchWidth: CGFloat
-    public let usesNotch: Bool
+    public let geometry: NotchGeometry
 
-    public init(hud: SystemHUDKind, notchWidth: CGFloat, usesNotch: Bool) {
+    public init(hud: SystemHUDKind, geometry: NotchGeometry) {
         self.hud = hud
-        self.notchWidth = notchWidth
-        self.usesNotch = usesNotch
+        self.geometry = geometry
     }
 
     public var body: some View {
@@ -22,10 +23,25 @@ public struct TransientHUDView: View {
             batteryBanner(percentage: percentage, isCharging: isCharging, isLowPower: isLowPower)
 
         case .bluetooth(let deviceName, let symbolName, let batteryLevel):
-            bluetoothBanner(deviceName: deviceName, symbolName: symbolName, batteryLevel: batteryLevel)
+            belowNotchWrapper {
+                bluetoothBanner(deviceName: deviceName, symbolName: symbolName, batteryLevel: batteryLevel)
+            }
 
         case .customToast(let title, let subtitle, let symbolName, let accentColor):
-            toastBanner(title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor)
+            belowNotchWrapper {
+                toastBanner(title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func belowNotchWrapper<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            if geometry.topSafeInset > 0 {
+                Color.clear.frame(height: geometry.topSafeInset)
+            }
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -39,33 +55,43 @@ public struct TransientHUDView: View {
             return "speaker.wave.3.fill"
         }()
 
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(isMuted ? Color.red : Color.white)
                     .contentTransition(.symbolEffect(.replace))
                 Text(isMuted ? "Muted" : "\(Int((effectiveLevel * 100).rounded()))%")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(Color.white.opacity(0.9))
+                    .foregroundStyle(Color.white.opacity(0.92))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if geometry.usesNotchAttachment {
+                Spacer()
+                    .frame(width: geometry.notchDeadZoneWidth)
+            } else {
+                Spacer(minLength: 14)
             }
 
-            Spacer(minLength: usesNotch ? 28 : 12)
-
-            // Sleek inline volume meter bar
+            // Sleek inline volume meter bar strictly in the right wing
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(Color.white.opacity(0.18))
                     Capsule()
-                        .fill(isMuted ? Color.red.opacity(0.7) : Color.white)
+                        .fill(isMuted ? Color.red.opacity(0.75) : Color.white)
                         .frame(width: max(4, geo.size.width * effectiveLevel))
                 }
+                .frame(height: 6)
+                .frame(maxHeight: .infinity, alignment: .center)
             }
-            .frame(width: 96, height: 6)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -76,43 +102,57 @@ public struct TransientHUDView: View {
             return Color.white
         }()
 
-        HStack(spacing: 12) {
-            HStack(spacing: 7) {
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Image(systemName: isCharging ? "bolt.fill" : "battery.100")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(tint)
                 Text(isCharging ? "Charging" : (isLowPower ? "Low Power" : "Battery"))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.white)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if geometry.usesNotchAttachment {
+                Spacer()
+                    .frame(width: geometry.notchDeadZoneWidth)
+            } else {
+                Spacer(minLength: 14)
             }
 
-            Spacer(minLength: usesNotch ? 24 : 12)
-
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Text("\(percentage)%")
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(tint)
-                ProgressRingView(progress: Double(percentage) / 100.0, color: tint, size: 18, lineWidth: 2.6)
+                ProgressRingView(progress: Double(percentage) / 100.0, color: tint, size: 17, lineWidth: 2.5)
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
     private func bluetoothBanner(deviceName: String, symbolName: String, batteryLevel: Int?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: symbolName)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color.cyan)
+            ZStack {
+                Circle()
+                    .fill(Color.cyan.opacity(0.18))
+                    .frame(width: 28, height: 28)
+                Image(systemName: symbolName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.cyan)
+            }
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(deviceName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
                 Text("Connected")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.6))
             }
 
@@ -124,11 +164,11 @@ public struct TransientHUDView: View {
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(Color.green)
-                    ProgressRingView(progress: Double(batteryLevel) / 100.0, color: .green, size: 17, lineWidth: 2.3)
+                    ProgressRingView(progress: Double(batteryLevel) / 100.0, color: .green, size: 18, lineWidth: 2.4)
                 }
             } else {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .foregroundStyle(Color.green)
             }
         }
@@ -141,9 +181,9 @@ public struct TransientHUDView: View {
             ZStack {
                 Circle()
                     .fill(accentColor.swiftUIColor.opacity(0.2))
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                 Image(systemName: symbolName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(accentColor.swiftUIColor)
             }
 
