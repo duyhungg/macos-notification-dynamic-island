@@ -1,0 +1,203 @@
+import AppKit
+import DynamicNotiCore
+import SwiftUI
+
+/// Native macOS Settings window for DynamicNoti.
+public struct SettingsView: View {
+    @Bindable var coordinator: IslandCoordinator
+
+    public init(coordinator: IslandCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    public var body: some View {
+        TabView {
+            generalTab
+                .tabItem {
+                    Label("General", systemImage: "gearshape")
+                }
+
+            modulesTab
+                .tabItem {
+                    Label("Modules", systemImage: "square.grid.2x2")
+                }
+
+            developerTab
+                .tabItem {
+                    Label("Developer API", systemImage: "terminal")
+                }
+        }
+        .frame(width: 500, height: 390)
+    }
+
+    private var generalTab: some View {
+        Form {
+            Section("Island Behavior") {
+                Toggle("Enable Dynamic Island", isOn: $coordinator.preferences.isEnabled)
+                Toggle("Launch DynamicNoti at Login", isOn: $coordinator.preferences.launchAtLogin)
+                Toggle("Hide Automatically in Fullscreen Apps", isOn: $coordinator.preferences.hideInFullscreen)
+            }
+
+            Section("Appearance & Display") {
+                Picker("Island Style", selection: $coordinator.preferences.appearanceMode) {
+                    ForEach(IslandAppearanceMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+
+                Picker("Display Placement", selection: $coordinator.preferences.displayMode) {
+                    ForEach(DisplaySelectionMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+            }
+
+            Section("Interaction") {
+                Toggle("Expand on Hover", isOn: $coordinator.preferences.hoverToExpand)
+
+                if coordinator.preferences.hoverToExpand {
+                    HStack {
+                        Text("Hover Delay")
+                        Spacer()
+                        Slider(
+                            value: Binding(
+                                get: { Double(coordinator.preferences.hoverDwellMs) },
+                                set: { coordinator.preferences.hoverDwellMs = Int($0) }
+                            ),
+                            in: 60...500,
+                            step: 20
+                        )
+                        .frame(width: 170)
+                        Text("\(coordinator.preferences.hoverDwellMs) ms")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 56, alignment: .trailing)
+                    }
+                }
+
+                HStack {
+                    Text("Global Toggle Shortcut")
+                    Spacer()
+                    Text("⌥ Space")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var modulesTab: some View {
+        Form {
+            Section("System Live Events & HUDs") {
+                Toggle("Volume, Battery & Bluetooth HUDs", isOn: $coordinator.preferences.enableSystemHUD)
+                Toggle("Active Microphone Orange Indicator", isOn: $coordinator.preferences.enableMicIndicator)
+            }
+
+            Section("Expanded Island Modules") {
+                Toggle("Now Playing Media Player (Music / Spotify / System)", isOn: $coordinator.preferences.enableMediaModule)
+                Toggle("Live Timer, Pomodoro & Stopwatch", isOn: $coordinator.preferences.enableTimerModule)
+                Toggle("File Drop Shelf & AirDrop Tray", isOn: $coordinator.preferences.enableFileShelf)
+                Toggle("Upcoming Calendar Meetings", isOn: $coordinator.preferences.enableCalendarModule)
+                Toggle("Quick Camera Mirror (On-Demand)", isOn: $coordinator.preferences.enableCameraMirror)
+            }
+
+            Section("Preview") {
+                HStack {
+                    Button("Send Test HUD Banner") {
+                        coordinator.triggerTestHUD()
+                    }
+                    Spacer()
+                    Button("Expand Island Now") {
+                        coordinator.dispatch(.clicked)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var developerTab: some View {
+        Form {
+            Section("URL Scheme & CLI Live Activities") {
+                Text("Trigger custom Dynamic Island banners and progress indicators from any shell script, CI pipeline, or AI agent:")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                apiSnippetRow(
+                    label: "Toast Banner",
+                    command: #"open "dynamicnoti://notify?title=Build%20Passed&subtitle=All%20tests%20green&icon=checkmark.circle.fill&color=34C759""#
+                )
+
+                apiSnippetRow(
+                    label: "Progress Live Activity",
+                    command: #"open "dynamicnoti://activity?id=build&title=Deploying&progress=0.75&icon=hammer.fill&ttl=30""#
+                )
+
+                apiSnippetRow(
+                    label: "Start Focus Timer",
+                    command: #"open "dynamicnoti://timer?minutes=25&label=Deep%20Work""#
+                )
+
+                apiSnippetRow(
+                    label: "Dismiss Activity",
+                    command: #"open "dynamicnoti://dismiss?id=build""#
+                )
+            }
+
+            Section("System Permissions") {
+                HStack {
+                    Text("Calendar Events")
+                    Spacer()
+                    Button("Open Settings") {
+                        openPrivacy("Privacy_Calendars")
+                    }
+                }
+                HStack {
+                    Text("Camera (Mirror Tab)")
+                    Spacer()
+                    Button("Open Settings") {
+                        openPrivacy("Privacy_Camera")
+                    }
+                }
+                HStack {
+                    Text("Automation (Music / Spotify)")
+                    Spacer()
+                    Button("Open Settings") {
+                        openPrivacy("Privacy_Automation")
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func apiSnippetRow(label: String, command: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                }
+                .controlSize(.small)
+            }
+            Text(command)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .lineLimit(2)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func openPrivacy(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}

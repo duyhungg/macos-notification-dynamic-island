@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>DynamicNoti</string>
+    <key>CFBundleExecutable</key>
+    <string>DynamicNotiApp</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.duyhung.dynamicnoti</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>DynamicNoti</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>DynamicNoti uses Automation to display and control playback from Apple Music and Spotify inside the Dynamic Island.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>DynamicNoti detects Bluetooth audio device connections (such as AirPods) to display live connection banners.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>DynamicNoti reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>DynamicNoti reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>DynamicNoti uses the camera strictly on-demand when you open the Quick Mirror tab.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.duyhung.dynamicnoti.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>dynamicnoti</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

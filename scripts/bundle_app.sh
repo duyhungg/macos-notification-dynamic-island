@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONFIG="${1:-release}"
+APP_NAME="DynamicNoti"
+BUILD_DIR="$ROOT_DIR/build"
+APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
+CONTENTS_DIR="$APP_BUNDLE/Contents"
+MACOS_DIR="$CONTENTS_DIR/MacOS"
+RESOURCES_DIR="$CONTENTS_DIR/Resources"
+
+CACHE_ROOT="${TMPDIR:-/tmp}/dynamicnoti-build-cache"
+mkdir -p "$CACHE_ROOT/clang" "$CACHE_ROOT/swiftpm" "$CACHE_ROOT/tmp"
+
+export CLANG_MODULE_CACHE_PATH="$CACHE_ROOT/clang"
+export TMPDIR="$CACHE_ROOT/tmp"
+
+echo "==> Building ${APP_NAME} (${CONFIG})..."
+cd "$ROOT_DIR"
+swift build -c "$CONFIG" --disable-sandbox --cache-path "$CACHE_ROOT/swiftpm" --scratch-path "$ROOT_DIR/.build"
+
+BIN_PATH="$(swift build -c "$CONFIG" --disable-sandbox --cache-path "$CACHE_ROOT/swiftpm" --scratch-path "$ROOT_DIR/.build" --show-bin-path)/DynamicNotiApp"
+if [[ ! -f "$BIN_PATH" ]]; then
+    echo "Error: Binary not found at $BIN_PATH" >&2
+    exit 1
+fi
+
+echo "==> Assembling ${APP_BUNDLE}..."
+rm -rf "$APP_BUNDLE"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+
+cp "$BIN_PATH" "$MACOS_DIR/DynamicNotiApp"
+chmod +x "$MACOS_DIR/DynamicNotiApp"
+cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+
+if [[ -f "$ROOT_DIR/scripts/generate_icon.swift" ]]; then
+    echo "==> Generating AppIcon.icns..."
+    swift "$ROOT_DIR/scripts/generate_icon.swift" "$RESOURCES_DIR/AppIcon.icns"
+fi
+
+echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
+codesign --force --deep --sign - "$APP_BUNDLE"
+
+echo "==> Verifying signature..."
+codesign --verify --verbose=2 "$APP_BUNDLE"
+
+echo "✅ Built successfully: $APP_BUNDLE"

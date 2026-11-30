@@ -1,0 +1,474 @@
+import AppKit
+import DynamicNotiCore
+import Foundation
+import Observation
+import ServiceManagement
+import SwiftUI
+
+/// Central @MainActor coordinator bridging DynamicNotiCore deterministic state,
+/// native macOS system services, window geometry, and SwiftUI views.
+@MainActor
+@Observable
+public final class IslandCoordinator {
+    // MARK: - Observable State
+    public private(set) var machineState = IslandMachineState()
+    public private(set) var liveActivities = LiveActivityManager()
+    public private(set) var geometry: NotchGeometry
+    public var preferences: PreferencesSnapshot {
+        didSet {
+            guard preferences != oldValue else { return }
+            preferencesRepo.save(preferences)
+            applyPreferencesChange(from: oldValue)
+        }
+    }
+
+    public private(set) var currentTrack: MediaTrack?
+    public private(set) var volumeLevel: Double = 0.5
+    public private(set) var isMuted: Bool = false
+    public private(set) var isMicrophoneActive: Bool = false
+    public private(set) var audioOutputDevices: [AudioOutputDevice] = []
+    public private(set) var batteryPercentage: Int = 100
+    public private(set) var isCharging: Bool = false
+    public private(set) var timerSnapshot = TimerSnapshot()
+    public private(set) var shelfItems: [ShelfItem] = []
+    public private(set) var calendarEvents: [CalendarEventItem] = []
+    public private(set) var calendarAccessState: CalendarService.AccessState = .notDetermined
+    public private(set) var cameraStatus: CameraMirrorService.CameraStatus = .idle
+
+    // MARK: - Services
+    public let audioService = AudioVolumeService()
+    public let batteryService = BatteryService()
+    public let bluetoothService = BluetoothService()
+    public let fullscreenMonitor = FullscreenMonitor()
+    public let mediaService = MediaService()
+    public let timerService = TimerService()
+    public let shelfService = FileShelfService()
+    public let calendarService = CalendarService()
+    public let cameraService = CameraMirrorService()
+
+    public var onGeometryUpdated: ((NotchGeometry) -> Void)?
+    public var onOpenSettingsRequested: (() -> Void)?
+
+    private let preferencesRepo = PreferencesRepository()
+    private var hudDismissTask: Task<Void, Never>?
+    private var ttlPruneTask: Task<Void, Never>?
+
+    public var phase: IslandPhase { machineState.phase }
+    public var selectedTab: IslandTab { machineState.selectedTab }
+
+    public var currentDimensions: IslandVisualDimensions {
+        NotchGeometryCalculator.dimensions(
+            for: machineState.phase,
+            geometry: geometry,
+            hasDualActivities: liveActivities.hasDualActivities
+        )
+    }
+
+    public init() {
+        let loadedPrefs = preferencesRepo.load()
+        self.preferences = loadedPrefs
+
+        let initialDescriptor = Self.resolveTargetScreenDescriptor(mode: loadedPrefs.displayMode)
+        self.geometry = NotchGeometryCalculator.calculate(
+            for: initialDescriptor,
+            appearanceMode: loadedPrefs.appearanceMode
+        )
+
+        self.machineState = IslandMachineState(
+            phase: loadedPrefs.isEnabled ? .idle : .hidden,
+            selectedTab: loadedPrefs.enabledTabs.first ?? .media,
+            isEnabled: loadedPrefs.isEnabled
+        )
+
+        wireServices()
+    }
+
+    public func startServices() {
+        audioService.start()
+        batteryService.start()
+        bluetoothService.start()
+        fullscreenMonitor.start()
+        mediaService.start()
+        calendarService.start()
+
+        volumeLevel = audioService.currentVolume
+        isMuted = audioService.isMuted
+        audioOutputDevices = audioService.outputDevices
+        batteryPercentage = batteryService.percentage
+        isCharging = batteryService.isCharging
+    }
+
+    public func stopServices() {
+        hudDismissTask?.cancel()
+        ttlPruneTask?.cancel()
+        cameraService.stopPreview()
+        audioService.stop()
+        batteryService.stop()
+        bluetoothService.stop()
+        fullscreenMonitor.stop()
+        mediaService.stop()
+        calendarService.stop()
+    }
+
+    // MARK: - State Dispatch
+
+    public func dispatch(_ event: IslandEvent) {
+        let previousPhase = machineState.phase
+        let nextState = IslandStateMachine.reduce(state: machineState, event: event)
+
+        withAnimation(animation(from: previousPhase, to: nextState.phase)) {
+            machineState = nextState
+        }
+
+        syncCameraLifecycle(phase: nextState.phase)
+    }
+
+    public func presentHUD(_ hud: SystemHUDKind, duration: TimeInterval? = nil) {
+        guard preferences.isEnabled, preferences.enableSystemHUD else { return }
+        dispatch(.presentHUD(hud))
+        let ttl = duration ?? hud.defaultDuration
+        hudDismissTask?.cancel()
+        hudDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(ttl * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.dispatch(.hudExpired)
+        }
+    }
+
+    public func refreshScreenGeometry() {
+        let descriptor = Self.resolveTargetScreenDescriptor(mode: preferences.displayMode)
+        let newGeo = NotchGeometryCalculator.calculate(
+            for: descriptor,
+            appearanceMode: preferences.appearanceMode
+        )
+        if newGeo != geometry {
+            geometry = newGeo
+            onGeometryUpdated?(newGeo)
+        }
+    }
+
+    public func toggleEnabled() {
+        preferences.isEnabled.toggle()
+    }
+
+    public func selectTab(_ tab: IslandTab) {
+        dispatch(.selectTab(tab))
+    }
+
+    public func collapse() {
+        dispatch(.escapePressed)
+    }
+
+    // MARK: - URL Scheme / CLI Live Activity API
+
+    public func handleURL(_ url: URL) {
+        guard let command = URLCommandParser.parse(url) else { return }
+        switch command {
+        case .notify(let title, let subtitle, let symbolName, let accentColor, let duration):
+            presentHUD(
+                .customToast(title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor),
+                duration: duration
+            )
+
+        case .liveActivity(let id, let title, let subtitle, let progress, let symbolName, let accentColor, let ttl):
+            let expiresAt = ttl.map { Date().addingTimeInterval($0) }
+            liveActivities.upsert(LiveActivityItem(
+                id: "custom:\(id)",
+                kind: .custom(
+                    id: id,
+                    title: title,
+                    subtitle: subtitle,
+                    progress: progress,
+                    symbolName: symbolName,
+                    accentColor: accentColor
+                ),
+                priority: 85,
+                expiresAt: expiresAt
+            ))
+            syncActivitiesState()
+            scheduleTTLPrunerIfNeeded()
+
+        case .dismissActivity(let id):
+            liveActivities.remove(id: "custom:\(id)")
+            syncActivitiesState()
+
+        case .expand(let tab):
+            if let tab {
+                dispatch(.selectTab(tab))
+            } else {
+                dispatch(.clicked)
+            }
+
+        case .collapse:
+            dispatch(.escapePressed)
+
+        case .startTimer(let seconds, let label):
+            timerService.startPreset(seconds: seconds, label: label, mode: .countdown)
+            dispatch(.selectTab(.timer))
+        }
+    }
+
+    // MARK: - Demo Triggers (for testing & Settings preview)
+
+    public func triggerTestHUD() {
+        presentHUD(.customToast(
+            title: "DynamicNoti Active",
+            subtitle: "120Hz Native macOS Island",
+            symbolName: "sparkles",
+            accentColor: .accentBlue
+        ), duration: 2.6)
+    }
+
+    // MARK: - Private Wiring
+
+    private func wireServices() {
+        audioService.onVolumeChanged = { [weak self] level, muted in
+            guard let self else { return }
+            self.volumeLevel = level
+            self.isMuted = muted
+            if self.preferences.enableSystemHUD {
+                self.presentHUD(.volume(level: level, isMuted: muted))
+            }
+        }
+
+        audioService.onOutputDevicesChanged = { [weak self] devices in
+            self?.audioOutputDevices = devices
+        }
+
+        audioService.onMicrophoneActiveChanged = { [weak self] active in
+            guard let self else { return }
+            self.isMicrophoneActive = active
+            if active && self.preferences.enableMicIndicator {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:mic",
+                    kind: .microphone(appHint: nil),
+                    priority: 95
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:mic")
+            }
+            self.syncActivitiesState()
+        }
+
+        batteryService.onBatteryEvent = { [weak self] pct, charging, lowPower in
+            guard let self else { return }
+            self.batteryPercentage = pct
+            self.isCharging = charging
+            if self.preferences.enableSystemHUD {
+                self.presentHUD(.battery(percentage: pct, isCharging: charging, isLowPower: lowPower))
+            }
+        }
+
+        bluetoothService.onDeviceConnected = { [weak self] name, symbol, battery in
+            guard let self, self.preferences.enableSystemHUD else { return }
+            self.presentHUD(.bluetooth(deviceName: name, symbolName: symbol, batteryLevel: battery))
+        }
+
+        fullscreenMonitor.onFullscreenChanged = { [weak self] isFullscreen in
+            guard let self else { return }
+            self.dispatch(.fullscreenChanged(
+                isFullscreen: isFullscreen,
+                hideInFullscreen: self.preferences.hideInFullscreen
+            ))
+        }
+
+        mediaService.onTrackChanged = { [weak self] track in
+            guard let self else { return }
+            self.currentTrack = track
+            if let track, self.preferences.enableMediaModule {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:media",
+                    kind: .media(
+                        title: track.title,
+                        artist: track.artist,
+                        isPlaying: track.isPlaying,
+                        accentColor: track.accentColor
+                    ),
+                    priority: track.isPlaying ? 60 : 35
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:media")
+            }
+            self.syncActivitiesState()
+        }
+
+        timerService.onSnapshotChanged = { [weak self] snap in
+            guard let self else { return }
+            self.timerSnapshot = snap
+            if snap.isActive && self.preferences.enableTimerModule {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:timer",
+                    kind: .timer(
+                        label: snap.label,
+                        remaining: snap.mode == .stopwatch ? snap.elapsed : snap.remaining,
+                        total: snap.totalDuration,
+                        isRunning: snap.isRunning
+                    ),
+                    priority: snap.isCompleted ? 98 : 80
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:timer")
+            }
+            self.syncActivitiesState()
+        }
+
+        timerService.onTimerCompleted = { [weak self] label in
+            self?.presentHUD(.customToast(
+                title: "\(label) Complete",
+                subtitle: "Time is up!",
+                symbolName: "timer",
+                accentColor: .accentOrange
+            ), duration: 4.0)
+        }
+
+        shelfService.onItemsChanged = { [weak self] items in
+            self?.shelfItems = items
+        }
+
+        calendarService.onEventsChanged = { [weak self] events in
+            self?.calendarEvents = events
+        }
+
+        calendarService.onAccessStateChanged = { [weak self] state in
+            self?.calendarAccessState = state
+        }
+
+        cameraService.onStatusChanged = { [weak self] status in
+            self?.cameraStatus = status
+        }
+    }
+
+    private func syncActivitiesState() {
+        let hasActive = liveActivities.hasActiveActivities
+        dispatch(.activitiesChanged(hasActive: hasActive))
+    }
+
+    private func scheduleTTLPrunerIfNeeded() {
+        let expiringDates = liveActivities.allItems.compactMap(\.expiresAt)
+        guard let soonest = expiringDates.min() else {
+            ttlPruneTask?.cancel()
+            ttlPruneTask = nil
+            return
+        }
+
+        let waitSeconds = max(0.25, soonest.timeIntervalSinceNow + 0.05)
+        ttlPruneTask?.cancel()
+        ttlPruneTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(waitSeconds * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.liveActivities.pruneExpired(at: Date())
+            self.syncActivitiesState()
+            self.scheduleTTLPrunerIfNeeded()
+        }
+    }
+
+    private func syncCameraLifecycle(phase: IslandPhase) {
+        if case .expanded(.mirror) = phase, preferences.enableCameraMirror {
+            if cameraStatus != .running && cameraStatus != .requestingPermission {
+                cameraService.startPreview()
+            }
+        } else {
+            cameraService.stopPreview()
+        }
+    }
+
+    private func applyPreferencesChange(from old: PreferencesSnapshot) {
+        if preferences.isEnabled != old.isEnabled {
+            dispatch(.setEnabled(preferences.isEnabled))
+        }
+        if preferences.appearanceMode != old.appearanceMode || preferences.displayMode != old.displayMode {
+            refreshScreenGeometry()
+        }
+        if preferences.hideInFullscreen != old.hideInFullscreen {
+            dispatch(.fullscreenChanged(
+                isFullscreen: fullscreenMonitor.isFullscreen,
+                hideInFullscreen: preferences.hideInFullscreen
+            ))
+        }
+        if !preferences.enableMicIndicator {
+            liveActivities.remove(id: "system:mic")
+            syncActivitiesState()
+        }
+        if !preferences.enableMediaModule {
+            liveActivities.remove(id: "system:media")
+            syncActivitiesState()
+        }
+        if !preferences.enableTimerModule {
+            liveActivities.remove(id: "system:timer")
+            syncActivitiesState()
+        }
+        if !preferences.enabledTabs.contains(selectedTab), let fallback = preferences.enabledTabs.first {
+            if machineState.phase.isExpanded {
+                dispatch(.selectTab(fallback))
+            } else {
+                machineState.selectedTab = fallback
+            }
+        }
+        if preferences.launchAtLogin != old.launchAtLogin {
+            configureLaunchAtLogin(enabled: preferences.launchAtLogin)
+        }
+    }
+
+    private func configureLaunchAtLogin(enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            // Silently ignore when running unsigned outside /Applications
+        }
+    }
+
+    private func animation(from old: IslandPhase, to new: IslandPhase) -> Animation {
+        switch (old, new) {
+        case (_, .transientHUD), (.transientHUD, _):
+            return IslandMotion.snappy
+        default:
+            return IslandMotion.morph
+        }
+    }
+
+    // MARK: - Screen Resolution
+
+    public static func resolveTargetScreenDescriptor(mode: DisplaySelectionMode) -> ScreenDescriptor {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
+            return ScreenDescriptor(
+                frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                safeAreaTop: 32,
+                auxiliaryTopLeftWidth: 660,
+                auxiliaryTopRightWidth: 660
+            )
+        }
+
+        let chosen: NSScreen
+        switch mode {
+        case .activeScreen:
+            let cursor = NSEvent.mouseLocation
+            chosen = screens.first(where: { $0.frame.contains(cursor) }) ?? NSScreen.main ?? screens[0]
+        case .builtInOnly:
+            chosen = screens.first(where: { Self.isBuiltIn($0) }) ?? screens[0]
+        case .primaryScreen:
+            chosen = screens[0]
+        }
+
+        let displayID = (chosen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        return ScreenDescriptor(
+            frame: chosen.frame,
+            safeAreaTop: chosen.safeAreaInsets.top,
+            auxiliaryTopLeftWidth: chosen.auxiliaryTopLeftArea?.width ?? 0,
+            auxiliaryTopRightWidth: chosen.auxiliaryTopRightArea?.width ?? 0,
+            displayID: displayID,
+            isBuiltIn: Self.isBuiltIn(chosen)
+        )
+    }
+
+    private static func isBuiltIn(_ screen: NSScreen) -> Bool {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return false
+        }
+        return CGDisplayIsBuiltin(CGDirectDisplayID(num.uint32Value)) != 0
+    }
+}
