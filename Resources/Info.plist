@@ -41,7 +41,9 @@
     <key>NSCalendarsUsageDescription</key>
     <string>DynamicNoti reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
     <key>NSCameraUsageDescription</key>
-    <string>DynamicNoti uses the camera strictly on-demand when you open the Quick Mirror tab.</string>
+    <string>DynamicNoti uses the camera strictly on-demand when you open the Quick Mirror tab to preview, take photos, or record videos.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>DynamicNoti uses the microphone only when recording video from the Camera Mirror tab.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

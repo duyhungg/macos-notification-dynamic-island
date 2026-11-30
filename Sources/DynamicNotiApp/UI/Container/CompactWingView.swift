@@ -56,6 +56,17 @@ public struct CompactWingView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(isRunning ? Color.orange : Color.white.opacity(0.65))
 
+            case .recording:
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: Color.red.opacity(0.85), radius: 4)
+                    Text("REC")
+                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.red)
+                }
+
             case .microphone:
                 HStack(spacing: 5) {
                     Circle()
@@ -105,6 +116,12 @@ public struct CompactWingView: View {
                 .monospacedDigit()
                 .foregroundStyle(isRunning ? Color.orange : Color.white.opacity(0.72))
 
+        case .recording(let elapsed):
+            Text(MediaTrack.formatDuration(elapsed))
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.red)
+
         case .microphone:
             Text("LIVE")
                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
@@ -135,6 +152,10 @@ public struct CompactWingView: View {
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Color.orange.opacity(0.85))
+        case .recording:
+            Circle()
+                .fill(Color.red)
+                .frame(width: 6, height: 6)
         case .microphone:
             Circle()
                 .fill(Color.orange)

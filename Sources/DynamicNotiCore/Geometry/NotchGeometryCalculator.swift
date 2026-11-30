@@ -294,11 +294,11 @@ public enum NotchGeometryCalculator {
                 baseDeckWidth = 516
                 baseDeckHeight = 208
             case .calendar:
-                baseDeckWidth = 504
-                baseDeckHeight = 202
+                baseDeckWidth = 524
+                baseDeckHeight = 208
             case .mirror:
-                baseDeckWidth = 496
-                baseDeckHeight = 216
+                baseDeckWidth = 508
+                baseDeckHeight = 232
             }
 
             let minWidthForNotch = attached ? (geometry.notchDeadZoneWidth + 220) : baseDeckWidth

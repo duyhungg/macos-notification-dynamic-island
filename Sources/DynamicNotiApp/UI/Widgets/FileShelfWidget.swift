@@ -135,7 +135,7 @@ public struct FileShelfWidget: View {
         .padding(.horizontal, 6)
         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .draggable(item.url)
-        .onTapGesture(count: 2) {
+        .onTapGesture {
             coordinator.shelfService.openItem(item)
         }
         .contextMenu {

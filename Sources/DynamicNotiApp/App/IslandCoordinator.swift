@@ -35,6 +35,11 @@ public final class IslandCoordinator {
     public private(set) var calendarEvents: [CalendarEventItem] = []
     public private(set) var calendarAccessState: CalendarService.AccessState = .notDetermined
     public private(set) var cameraStatus: CameraMirrorService.CameraStatus = .idle
+    public private(set) var cameraSessionID = UUID()
+    public private(set) var isRecordingVideo: Bool = false
+    public private(set) var recordingElapsed: TimeInterval = 0
+    public private(set) var cameraRecordWithAudio: Bool = true
+    public private(set) var lastCameraCaptureNotice: String?
 
     // MARK: - Services
     public let audioService = AudioVolumeService()
@@ -54,6 +59,7 @@ public final class IslandCoordinator {
     private let preferencesRepo = PreferencesRepository()
     private var hudDismissTask: Task<Void, Never>?
     private var ttlPruneTask: Task<Void, Never>?
+    private var captureNoticeTask: Task<Void, Never>?
 
     public var phase: IslandPhase { machineState.phase }
     public var selectedTab: IslandTab { machineState.selectedTab }
@@ -104,7 +110,8 @@ public final class IslandCoordinator {
     public func stopServices() {
         hudDismissTask?.cancel()
         ttlPruneTask?.cancel()
-        cameraService.stopPreview()
+        captureNoticeTask?.cancel()
+        cameraService.stopPreview(force: true)
         audioService.stop()
         batteryService.stop()
         bluetoothService.stop()
@@ -358,14 +365,53 @@ public final class IslandCoordinator {
             self.dispatch(.clicked)
         }
 
-        cameraService.onStatusChanged = { [weak self] status in
+        cameraService.onStatusChanged = { [weak self] status, sessionID in
             self?.cameraStatus = status
+            self?.cameraSessionID = sessionID
         }
 
         cameraService.onPermissionJustGranted = { [weak self] in
             guard let self else { return }
             self.dispatch(.selectTab(.mirror))
             self.dispatch(.clicked)
+        }
+
+        cameraService.onRecordingStateChanged = { [weak self] isRec, elapsed in
+            guard let self else { return }
+            self.isRecordingVideo = isRec
+            self.recordingElapsed = elapsed
+            if isRec {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:recording",
+                    kind: .recording(elapsed: elapsed),
+                    priority: 99
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:recording")
+            }
+            self.syncActivitiesState()
+        }
+
+        cameraService.onMediaCaptured = { [weak self] media in
+            guard let self else { return }
+            self.shelfService.addFiles([media.url])
+            let notice = media.isVideo ? "Video saved • Added to Shelf" : "Photo saved • Added to Shelf"
+            self.lastCameraCaptureNotice = notice
+            self.captureNoticeTask?.cancel()
+            self.captureNoticeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard !Task.isCancelled else { return }
+                self?.lastCameraCaptureNotice = nil
+            }
+
+            if !self.machineState.phase.isExpanded {
+                self.presentHUD(.customToast(
+                    title: media.isVideo ? "Video Saved" : "Photo Saved",
+                    subtitle: "Added to File Shelf",
+                    symbolName: media.isVideo ? "video.fill" : "camera.fill",
+                    accentColor: .accentGreen
+                ), duration: 3.0)
+            }
         }
     }
 
@@ -393,11 +439,21 @@ public final class IslandCoordinator {
         }
     }
 
+    public func toggleCameraRecordWithAudio() {
+        cameraRecordWithAudio.toggle()
+        cameraService.recordWithAudio = cameraRecordWithAudio
+    }
+
+    public func ensureCameraStartedForMirror() {
+        guard case .expanded(.mirror) = machineState.phase, preferences.enableCameraMirror else {
+            return
+        }
+        cameraService.startPreview()
+    }
+
     private func syncCameraLifecycle(phase: IslandPhase) {
         if case .expanded(.mirror) = phase, preferences.enableCameraMirror {
-            if cameraStatus != .running && cameraStatus != .requestingPermission {
-                cameraService.startPreview()
-            }
+            cameraService.startPreview()
         } else {
             cameraService.stopPreview()
         }

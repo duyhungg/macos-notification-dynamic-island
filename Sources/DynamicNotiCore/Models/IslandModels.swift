@@ -173,6 +173,7 @@ public enum SystemHUDKind: Sendable, Equatable {
 public enum LiveActivityKind: Sendable, Equatable {
     case media(title: String, artist: String, isPlaying: Bool, accentColor: IslandColor)
     case timer(label: String, remaining: TimeInterval, total: TimeInterval, isRunning: Bool)
+    case recording(elapsed: TimeInterval)
     case microphone(appHint: String?)
     case custom(id: String, title: String, subtitle: String?, progress: Double?, symbolName: String, accentColor: IslandColor)
 }

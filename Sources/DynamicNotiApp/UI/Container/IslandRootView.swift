@@ -110,6 +110,9 @@ public struct IslandRootView: View {
         .contentShape(shape)
         .onTapGesture {
             if !phase.isExpanded {
+                if coordinator.isRecordingVideo {
+                    coordinator.dispatch(.selectTab(.mirror))
+                }
                 coordinator.dispatch(.clicked)
             }
         }
