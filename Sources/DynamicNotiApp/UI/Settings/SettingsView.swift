@@ -112,16 +112,25 @@ public struct SettingsView: View {
     private var modulesTab: some View {
         Form {
             Section("System Live Events & HUDs") {
-                Toggle("Volume, Battery & Bluetooth HUDs", isOn: $coordinator.preferences.enableSystemHUD)
+                Toggle("Volume, Brightness, Battery & Bluetooth HUDs", isOn: $coordinator.preferences.enableSystemHUD)
+                Toggle("Caps Lock & Input Source (VN ↔ EN) HUD", isOn: $coordinator.preferences.enableKeyboardHUD)
+                Toggle("Auto-Capture Screenshots into File Shelf", isOn: $coordinator.preferences.enableScreenshotTray)
+                Toggle("Watch ~/Downloads Progress & Auto-Shelf", isOn: $coordinator.preferences.enableDownloadsWatcher)
                 Toggle("Active Microphone Orange Indicator", isOn: $coordinator.preferences.enableMicIndicator)
             }
 
             Section("Expanded Island Modules") {
                 Toggle("Now Playing Media Player (Music / Spotify / YouTube)", isOn: $coordinator.preferences.enableMediaModule)
+                Toggle("Live Synced Lyrics in Media Player", isOn: $coordinator.preferences.enableLiveLyrics)
                 Toggle("Live Timer, Pomodoro & Stopwatch", isOn: $coordinator.preferences.enableTimerModule)
                 Toggle("File Drop Shelf & AirDrop Tray", isOn: $coordinator.preferences.enableFileShelf)
-                Toggle("Upcoming Calendar Meetings", isOn: $coordinator.preferences.enableCalendarModule)
-                Toggle("Quick Camera Mirror (On-Demand)", isOn: $coordinator.preferences.enableCameraMirror)
+                Toggle("Clipboard History Manager", isOn: $coordinator.preferences.enableClipboardHistory)
+                Toggle("Quick Notes Scratchpad", isOn: $coordinator.preferences.enableQuickNotes)
+                Toggle("Upcoming Calendar Meetings & Lunar Date", isOn: $coordinator.preferences.enableCalendarModule)
+                Toggle("Quick Camera Mirror (Photo & Video)", isOn: $coordinator.preferences.enableCameraMirror)
+                Toggle("System Monitor, Keep Awake & Bluetooth Devices", isOn: $coordinator.preferences.enableSystemMonitorTab)
+                Toggle("Pin Live Network Speed on Notch", isOn: $coordinator.preferences.pinNetworkOnNotch)
+                Toggle("Auto Quiet Focus during Pomodoro Timer", isOn: $coordinator.preferences.linkFocusWithTimer)
             }
 
             Section("Preview") {

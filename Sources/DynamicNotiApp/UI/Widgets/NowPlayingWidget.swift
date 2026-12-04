@@ -8,6 +8,7 @@ public struct NowPlayingWidget: View {
     @Bindable var coordinator: IslandCoordinator
     @State private var isScrubbing = false
     @State private var scrubProgress: Double = 0
+    @State private var showLyrics = false
 
     public init(coordinator: IslandCoordinator) {
         self.coordinator = coordinator
@@ -24,45 +25,50 @@ public struct NowPlayingWidget: View {
     @ViewBuilder
     private func activeTrackView(track: MediaTrack) -> some View {
         VStack(spacing: 10) {
-            HStack(spacing: 14) {
-                artworkView(track: track)
+            if showLyrics {
+                lyricsDeckView(track: track)
+                    .frame(height: 66)
+            } else {
+                HStack(spacing: 14) {
+                    artworkView(track: track)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(track.title)
-                            .font(.system(size: 14.5, weight: .bold))
-                            .foregroundStyle(Color.white)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        EqualizerBarsView(
-                            isAnimating: track.isPlaying,
-                            color: track.accentColor.swiftUIColor,
-                            barCount: 5,
-                            maxHeight: 16
-                        )
-                    }
-
-                    Text(track.artist)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.68))
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        Label(track.source.rawValue, systemImage: track.source.symbolName)
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(track.accentColor.swiftUIColor)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(track.accentColor.swiftUIColor.opacity(0.16), in: Capsule())
-
-                        if !track.album.isEmpty {
-                            Text(track.album)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(Color.white.opacity(0.45))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(track.title)
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundStyle(Color.white)
                                 .lineLimit(1)
+                            Spacer(minLength: 4)
+                            EqualizerBarsView(
+                                isAnimating: track.isPlaying,
+                                color: track.accentColor.swiftUIColor,
+                                barCount: 5,
+                                maxHeight: 16
+                            )
                         }
+
+                        Text(track.artist)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.68))
+                            .lineLimit(1)
+
+                        HStack(spacing: 6) {
+                            Label(track.source.rawValue, systemImage: track.source.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(track.accentColor.swiftUIColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(track.accentColor.swiftUIColor.opacity(0.16), in: Capsule())
+
+                            if !track.album.isEmpty {
+                                Text(track.album)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.white.opacity(0.45))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.top, 2)
                     }
-                    .padding(.top, 2)
                 }
             }
 
@@ -173,18 +179,107 @@ public struct NowPlayingWidget: View {
 
                 Spacer()
 
-                Button {
-                    coordinator.audioService.setMuted(!coordinator.isMuted)
-                } label: {
-                    Image(systemName: coordinator.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(coordinator.isMuted ? Color.red : Color.white.opacity(0.7))
-                        .frame(width: 28, height: 26)
-                        .background(Color.white.opacity(0.08), in: Capsule())
+                HStack(spacing: 6) {
+                    if coordinator.preferences.enableLiveLyrics {
+                        Button {
+                            withAnimation(IslandMotion.snappy) {
+                                showLyrics.toggle()
+                            }
+                        } label: {
+                            Image(systemName: showLyrics ? "quote.bubble.fill" : "quote.bubble")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(showLyrics ? Color.black : Color.white.opacity(0.72))
+                                .frame(width: 28, height: 26)
+                                .background(
+                                    showLyrics ? track.accentColor.swiftUIColor : Color.white.opacity(0.08),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Toggle Live Synced Lyrics")
+                    }
+
+                    Button {
+                        coordinator.audioService.setMuted(!coordinator.isMuted)
+                    } label: {
+                        Image(systemName: coordinator.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(coordinator.isMuted ? Color.red : Color.white.opacity(0.7))
+                            .frame(width: 28, height: 26)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Mute / Unmute")
                 }
-                .buttonStyle(.plain)
-                .help("Mute / Unmute")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func lyricsDeckView(track: MediaTrack) -> some View {
+        if coordinator.isLoadingLyrics {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Searching synced lyrics for \(track.title)…")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.white.opacity(0.65))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if let lyrics = coordinator.currentLyrics, !lyrics.lines.isEmpty {
+            TimelineView(.periodic(from: .now, by: track.isPlaying && lyrics.isSynced ? 0.35 : 3600)) { ctx in
+                let elapsed = track.estimatedElapsed(at: ctx.date)
+                let activeIdx = lyrics.activeLineIndex(at: elapsed)
+
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(lyrics.lines) { line in
+                                let isCurrent = activeIdx == line.id
+                                Button {
+                                    if lyrics.isSynced && track.duration > 0 {
+                                        coordinator.mediaService.seek(to: line.time)
+                                    }
+                                } label: {
+                                    Text(line.text)
+                                        .font(.system(size: isCurrent ? 12.5 : 11, weight: isCurrent ? .bold : .medium))
+                                        .foregroundStyle(
+                                            isCurrent
+                                                ? Color.white
+                                                : (lyrics.isSynced ? Color.white.opacity(0.45) : Color.white.opacity(0.78))
+                                        )
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+                                .id(line.id)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                    }
+                    .onChange(of: activeIdx) { _, newIdx in
+                        if let newIdx {
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                proxy.scrollTo(newIdx, anchor: .center)
+                            }
+                        }
+                    }
+                }
+            }
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else {
+            VStack(spacing: 3) {
+                Text("No lyrics found for \"\(track.title)\"")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.7))
+                    .lineLimit(1)
+                Text("Synced lyrics via LRCLIB")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.42))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 

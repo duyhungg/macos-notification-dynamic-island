@@ -40,16 +40,41 @@ public final class IslandCoordinator {
     public private(set) var recordingElapsed: TimeInterval = 0
     public private(set) var cameraRecordWithAudio: Bool = true
     public private(set) var lastCameraCaptureNotice: String?
+    public private(set) var clipboardEntries: [ClipboardEntry] = []
+    public private(set) var isClipboardPaused: Bool = false
+    public private(set) var quickNotesText: String = ""
+    public private(set) var isCapsLockOn: Bool = false
+    public private(set) var currentInputShortCode: String = "EN"
+    public private(set) var isVietnameseInput: Bool = false
+    public private(set) var isKeepAwakeActive: Bool = false
+    public private(set) var keepAwakeDuration: KeepAwakeDuration = .indefinite
+    public private(set) var keepAwakeRemaining: TimeInterval?
+    public private(set) var isQuietFocusActive: Bool = false
+    public private(set) var systemMetrics = SystemMetricsSnapshot()
+    public private(set) var bluetoothDevices: [BluetoothBatteryDetails] = []
+    public private(set) var currentLyrics: ParsedLyrics?
+    public private(set) var isLoadingLyrics: Bool = false
+    public private(set) var countdownItems: [EventCountdownItem] = []
 
     // MARK: - Services
     public let audioService = AudioVolumeService()
+    public let brightnessService = DisplayBrightnessService()
+    public let keyboardService = KeyboardIndicatorService()
+    public let keepAwakeService = KeepAwakeService()
+    public let systemMonitorService = SystemMonitorService()
     public let batteryService = BatteryService()
     public let bluetoothService = BluetoothService()
     public let fullscreenMonitor = FullscreenMonitor()
     public let mediaService = MediaService()
+    public let lyricsService = LyricsService()
     public let timerService = TimerService()
     public let shelfService = FileShelfService()
+    public let screenshotService = ScreenshotWatcherService()
+    public let downloadsService = DownloadsWatcherService()
+    public let clipboardService = ClipboardService()
+    public let notesService = QuickNotesService()
     public let calendarService = CalendarService()
+    public let countdownStore = EventCountdownStore()
     public let cameraService = CameraMirrorService()
 
     public var onGeometryUpdated: ((NotchGeometry) -> Void)?
@@ -94,6 +119,8 @@ public final class IslandCoordinator {
 
     public func startServices() {
         audioService.start()
+        brightnessService.start()
+        keyboardService.start()
         batteryService.start()
         bluetoothService.start()
         fullscreenMonitor.start()
@@ -101,11 +128,27 @@ public final class IslandCoordinator {
         mediaService.start()
         calendarService.start()
 
+        if preferences.enableClipboardHistory {
+            clipboardService.start()
+        }
+        if preferences.enableScreenshotTray {
+            screenshotService.start()
+        }
+        if preferences.enableDownloadsWatcher {
+            downloadsService.start()
+        }
+        syncSystemMonitorLifecycle(phase: machineState.phase)
+        countdownItems = countdownStore.allCountdowns()
+
         volumeLevel = audioService.currentVolume
         isMuted = audioService.isMuted
         audioOutputDevices = audioService.outputDevices
         batteryPercentage = batteryService.percentage
         isCharging = batteryService.isCharging
+        quickNotesText = notesService.text
+        isCapsLockOn = keyboardService.isCapsLockOn
+        currentInputShortCode = keyboardService.currentInputShortCode
+        isVietnameseInput = keyboardService.isVietnameseInput
     }
 
     public func stopServices() {
@@ -114,10 +157,17 @@ public final class IslandCoordinator {
         captureNoticeTask?.cancel()
         cameraService.stopPreview(force: true)
         audioService.stop()
+        brightnessService.stop()
+        keyboardService.stop()
         batteryService.stop()
         bluetoothService.stop()
         fullscreenMonitor.stop()
         mediaService.stop()
+        clipboardService.stop()
+        screenshotService.stop()
+        downloadsService.stop()
+        systemMonitorService.stop()
+        keepAwakeService.deactivateAwake()
         calendarService.stop()
     }
 
@@ -133,13 +183,28 @@ public final class IslandCoordinator {
 
         if previousPhase != nextState.phase {
             onPhaseChanged?(nextState.phase)
+            if nextState.phase.isExpanded {
+                batteryService.refreshNow()
+            }
         }
 
         syncCameraLifecycle(phase: nextState.phase)
+        syncSystemMonitorLifecycle(phase: nextState.phase)
     }
 
     public func presentHUD(_ hud: SystemHUDKind, duration: TimeInterval? = nil) {
         guard preferences.isEnabled, preferences.enableSystemHUD else { return }
+        if isQuietFocusActive {
+            // In Quiet Focus mode, suppress non-critical HUD interruptions except low-battery / explicit toasts
+            switch hud {
+            case .volume, .brightness, .capsLock, .inputSource, .screenshot, .downloadComplete:
+                return
+            case .battery(_, _, let isLowPower):
+                if !isLowPower { return }
+            case .bluetooth, .customToast:
+                break
+            }
+        }
         dispatch(.presentHUD(hud))
         let ttl = duration ?? hud.defaultDuration
         hudDismissTask?.cancel()
@@ -269,6 +334,12 @@ public final class IslandCoordinator {
             self.syncActivitiesState()
         }
 
+        batteryService.onBatteryStateUpdated = { [weak self] pct, charging, _, _ in
+            guard let self else { return }
+            self.batteryPercentage = pct
+            self.isCharging = charging
+        }
+
         batteryService.onBatteryEvent = { [weak self] pct, charging, lowPower in
             guard let self else { return }
             self.batteryPercentage = pct
@@ -278,9 +349,20 @@ public final class IslandCoordinator {
             }
         }
 
-        bluetoothService.onDeviceConnected = { [weak self] name, symbol, battery in
+        bluetoothService.onDeviceConnected = { [weak self] device in
             guard let self, self.preferences.enableSystemHUD else { return }
-            self.presentHUD(.bluetooth(deviceName: name, symbolName: symbol, batteryLevel: battery))
+            self.presentHUD(.bluetooth(
+                deviceName: device.name,
+                symbolName: device.symbolName,
+                batteryLevel: device.singleBattery,
+                leftBattery: device.leftBattery,
+                rightBattery: device.rightBattery,
+                caseBattery: device.caseBattery
+            ))
+        }
+
+        bluetoothService.onConnectedDevicesUpdated = { [weak self] devices in
+            self?.bluetoothDevices = devices
         }
 
         fullscreenMonitor.onFullscreenChanged = { [weak self] isFullscreen in
@@ -294,6 +376,9 @@ public final class IslandCoordinator {
         mediaService.onTrackChanged = { [weak self] track in
             guard let self else { return }
             self.currentTrack = track
+            if self.preferences.enableLiveLyrics {
+                self.lyricsService.loadLyricsIfNeeded(for: track)
+            }
             if let track, self.preferences.enableMediaModule {
                 if track.duration > 0 {
                     self.mediaControlPermissionHint = nil
@@ -339,6 +424,12 @@ public final class IslandCoordinator {
                 ))
             } else {
                 self.liveActivities.remove(id: "system:timer")
+            }
+            if self.preferences.linkFocusWithTimer && snap.mode == .pomodoro {
+                let shouldQuiet = snap.isRunning
+                if self.keepAwakeService.isQuietFocusActive != shouldQuiet {
+                    self.keepAwakeService.setQuietFocus(shouldQuiet, triggerShortcut: true)
+                }
             }
             self.syncActivitiesState()
         }
@@ -418,6 +509,117 @@ public final class IslandCoordinator {
                 ), duration: 3.0)
             }
         }
+
+        brightnessService.onBrightnessChanged = { [weak self] level in
+            guard let self, self.preferences.enableSystemHUD else { return }
+            self.presentHUD(.brightness(level: level))
+        }
+
+        keyboardService.onCapsLockChanged = { [weak self] isOn in
+            guard let self else { return }
+            self.isCapsLockOn = isOn
+            if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
+                self.presentHUD(.capsLock(isOn: isOn))
+            }
+        }
+
+        keyboardService.onInputSourceChanged = { [weak self] name, shortCode, isVN in
+            guard let self else { return }
+            self.currentInputShortCode = shortCode
+            self.isVietnameseInput = isVN
+            if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
+                self.presentHUD(.inputSource(name: name, shortCode: shortCode, isVietnamese: isVN))
+            }
+        }
+
+        clipboardService.onEntriesChanged = { [weak self] entries in
+            self?.clipboardEntries = entries
+        }
+
+        clipboardService.onCapturePausedChanged = { [weak self] paused in
+            self?.isClipboardPaused = paused
+        }
+
+        notesService.onTextChanged = { [weak self] newText in
+            self?.quickNotesText = newText
+        }
+
+        screenshotService.onCaptureDetected = { [weak self] fileURL, isVideo in
+            guard let self, self.preferences.enableScreenshotTray else { return }
+            self.shelfService.addFiles([fileURL])
+            if !self.machineState.phase.isExpanded {
+                self.presentHUD(.screenshot(fileName: fileURL.lastPathComponent, isVideo: isVideo))
+            }
+        }
+
+        keepAwakeService.onStateChanged = { [weak self] active, remaining, duration in
+            guard let self else { return }
+            self.isKeepAwakeActive = active
+            self.keepAwakeRemaining = remaining
+            self.keepAwakeDuration = duration
+            if active {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:keepawake",
+                    kind: .keepAwake(remaining: remaining),
+                    priority: 45
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:keepawake")
+            }
+            self.syncActivitiesState()
+        }
+
+        keepAwakeService.onQuietFocusChanged = { [weak self] active in
+            self?.isQuietFocusActive = active
+        }
+
+        systemMonitorService.onMetricsUpdated = { [weak self] metrics in
+            guard let self else { return }
+            self.systemMetrics = metrics
+            if self.preferences.pinNetworkOnNotch {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:network",
+                    kind: .networkMonitor(
+                        downBytesPerSec: metrics.downloadBytesPerSec,
+                        upBytesPerSec: metrics.uploadBytesPerSec
+                    ),
+                    priority: 40
+                ))
+                self.syncActivitiesState()
+            }
+        }
+
+        lyricsService.onLyricsUpdated = { [weak self] parsed, loading in
+            guard let self else { return }
+            self.currentLyrics = parsed
+            self.isLoadingLyrics = loading
+        }
+
+        countdownStore.onItemsChanged = { [weak self] items in
+            self?.countdownItems = items
+        }
+
+        downloadsService.onActiveDownloadChanged = { [weak self] active in
+            guard let self, self.preferences.enableDownloadsWatcher else { return }
+            if let active {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:download",
+                    kind: .download(fileName: active.fileName, bytesDownloaded: active.bytesDownloaded),
+                    priority: 82
+                ))
+            } else {
+                self.liveActivities.remove(id: "system:download")
+            }
+            self.syncActivitiesState()
+        }
+
+        downloadsService.onDownloadCompleted = { [weak self] fileURL in
+            guard let self, self.preferences.enableDownloadsWatcher else { return }
+            self.shelfService.addFiles([fileURL])
+            if !self.machineState.phase.isExpanded {
+                self.presentHUD(.downloadComplete(fileName: fileURL.lastPathComponent))
+            }
+        }
     }
 
     private func syncActivitiesState() {
@@ -464,6 +666,17 @@ public final class IslandCoordinator {
         }
     }
 
+    private func syncSystemMonitorLifecycle(phase: IslandPhase) {
+        let inSystemTab: Bool
+        if case .expanded(.system) = phase {
+            inSystemTab = true
+            bluetoothService.refreshConnectedBatteries()
+        } else {
+            inSystemTab = false
+        }
+        systemMonitorService.setMonitoringActive(inSystemTab || preferences.pinNetworkOnNotch)
+    }
+
     private func applyPreferencesChange(from old: PreferencesSnapshot) {
         if preferences.isEnabled != old.isEnabled {
             dispatch(.setEnabled(preferences.isEnabled))
@@ -489,6 +702,43 @@ public final class IslandCoordinator {
         if !preferences.enableTimerModule {
             liveActivities.remove(id: "system:timer")
             syncActivitiesState()
+        }
+        if preferences.enableClipboardHistory != old.enableClipboardHistory {
+            if preferences.enableClipboardHistory {
+                clipboardService.start()
+            } else {
+                clipboardService.stop()
+            }
+        }
+        if preferences.enableScreenshotTray != old.enableScreenshotTray {
+            if preferences.enableScreenshotTray {
+                screenshotService.start()
+            } else {
+                screenshotService.stop()
+            }
+        }
+        if preferences.enableDownloadsWatcher != old.enableDownloadsWatcher {
+            if preferences.enableDownloadsWatcher {
+                downloadsService.start()
+            } else {
+                downloadsService.stop()
+                liveActivities.remove(id: "system:download")
+                syncActivitiesState()
+            }
+        }
+        if preferences.enableLiveLyrics != old.enableLiveLyrics {
+            if preferences.enableLiveLyrics {
+                lyricsService.loadLyricsIfNeeded(for: currentTrack)
+            } else {
+                lyricsService.loadLyricsIfNeeded(for: nil)
+            }
+        }
+        if preferences.pinNetworkOnNotch != old.pinNetworkOnNotch {
+            if !preferences.pinNetworkOnNotch {
+                liveActivities.remove(id: "system:network")
+                syncActivitiesState()
+            }
+            syncSystemMonitorLifecycle(phase: machineState.phase)
         }
         if !preferences.enabledTabs.contains(selectedTab), let fallback = preferences.enabledTabs.first {
             if machineState.phase.isExpanded {

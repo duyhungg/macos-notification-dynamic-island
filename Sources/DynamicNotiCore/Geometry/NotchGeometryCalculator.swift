@@ -239,7 +239,7 @@ public enum NotchGeometryCalculator {
 
         case .transientHUD(let hud):
             switch hud {
-            case .volume, .battery:
+            case .volume, .brightness, .battery, .capsLock, .inputSource:
                 // Split-wing inline HUD flanking the hardware notch with >= 112pt clear space on each side
                 let targetWidth = attached ? (geometry.notchDeadZoneWidth + 236) : 336
                 let height = max(baseHeight + 4, 38)
@@ -252,7 +252,7 @@ public enum NotchGeometryCalculator {
                     usesConcaveEars: attached
                 )
 
-            case .bluetooth, .customToast:
+            case .bluetooth, .screenshot, .downloadComplete, .customToast:
                 // Text-rich HUDs drop below the hardware notch so titles/subtitles are NEVER obstructed
                 let targetWidth = attached ? max(geometry.notchDeadZoneWidth + 140, 360) : 356
                 let height = attached ? (safeTop + 54) : 52
@@ -285,20 +285,29 @@ public enum NotchGeometryCalculator {
             let baseDeckHeight: CGFloat
             switch tab {
             case .media:
-                baseDeckWidth = 516
-                baseDeckHeight = 202
+                baseDeckWidth = 556
+                baseDeckHeight = 204
             case .timer:
-                baseDeckWidth = 492
-                baseDeckHeight = 194
+                baseDeckWidth = 556
+                baseDeckHeight = 196
             case .shelf:
-                baseDeckWidth = 516
-                baseDeckHeight = 208
+                baseDeckWidth = 556
+                baseDeckHeight = 210
+            case .clipboard:
+                baseDeckWidth = 556
+                baseDeckHeight = 222
+            case .notes:
+                baseDeckWidth = 556
+                baseDeckHeight = 224
             case .calendar:
-                baseDeckWidth = 524
-                baseDeckHeight = 208
+                baseDeckWidth = 556
+                baseDeckHeight = 210
             case .mirror:
-                baseDeckWidth = 508
+                baseDeckWidth = 556
                 baseDeckHeight = 232
+            case .system:
+                baseDeckWidth = 556
+                baseDeckHeight = 230
             }
 
             let minWidthForNotch = attached ? (geometry.notchDeadZoneWidth + 220) : baseDeckWidth

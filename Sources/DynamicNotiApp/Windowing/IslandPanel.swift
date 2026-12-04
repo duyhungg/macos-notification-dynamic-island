@@ -38,6 +38,8 @@ public final class IslandPanel: NSPanel {
         animationBehavior = .none
     }
 
-    public override var canBecomeKey: Bool { false }
+    public var canBecomeKeyProvider: () -> Bool = { false }
+
+    public override var canBecomeKey: Bool { canBecomeKeyProvider() }
     public override var canBecomeMain: Bool { false }
 }

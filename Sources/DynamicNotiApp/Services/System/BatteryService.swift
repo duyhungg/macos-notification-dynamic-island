@@ -2,10 +2,13 @@ import DynamicNotiCore
 import Foundation
 import IOKit.ps
 
-/// Event-driven IOKit Power Sources observer emitting HUD events when power adapter connects,
-/// disconnects, battery reaches 100%, or battery drops into low-power thresholds.
+/// Event-driven IOKit Power Sources observer.
+/// Always keeps `percentage`, `isCharging`, and `isPluggedIn` synced with macOS Menu Bar
+/// via `onBatteryStateUpdated`, and emits transient HUD banners via `onBatteryEvent`
+/// only on meaningful power transitions (plug/unplug, low power mode, full charge, low battery).
 @MainActor
 public final class BatteryService {
+    public var onBatteryStateUpdated: ((Int, Bool, Bool, Bool) -> Void)?
     public var onBatteryEvent: ((Int, Bool, Bool) -> Void)?
 
     public private(set) var percentage: Int = 100
@@ -27,13 +30,7 @@ public final class BatteryService {
         hasPrimed = true
 
         let context = Unmanaged.passUnretained(self).toOpaque()
-        if let source = IOPSNotificationCreateRunLoopSource({ ctx in
-            guard let ctx else { return }
-            let service = Unmanaged<BatteryService>.fromOpaque(ctx).takeUnretainedValue()
-            Task { @MainActor in
-                service.readBatteryState(emitHUD: true)
-            }
-        }, context)?.takeRetainedValue() {
+        if let source = IOPSNotificationCreateRunLoopSource(Self.powerSourceCallback, context)?.takeRetainedValue() {
             runLoopSource = source
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
         }
@@ -49,6 +46,14 @@ public final class BatteryService {
         }
     }
 
+    private nonisolated static let powerSourceCallback: IOPowerSourceCallbackType = { ctx in
+        guard let ctx else { return }
+        let service = Unmanaged<BatteryService>.fromOpaque(ctx).takeUnretainedValue()
+        Task { @MainActor [weak service] in
+            service?.readBatteryState(emitHUD: true)
+        }
+    }
+
     public func stop() {
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode)
@@ -58,6 +63,10 @@ public final class BatteryService {
             NotificationCenter.default.removeObserver(obs)
             lowPowerObserver = nil
         }
+    }
+
+    public func refreshNow() {
+        readBatteryState(emitHUD: false)
     }
 
     private func readBatteryState(emitHUD: Bool) {
@@ -78,10 +87,22 @@ public final class BatteryService {
             hasBattery = true
             let current = desc[kIOPSCurrentCapacityKey as String] as? Int ?? 100
             let maxCap = max(1, desc[kIOPSMaxCapacityKey as String] as? Int ?? 100)
-            let newPercent = min(max(Int((Double(current) / Double(maxCap) * 100.0).rounded()), 0), 100)
+            // Match macOS SystemUI Battery calculation (exact percentage when maxCap == 100, floored otherwise)
+            let newPercent: Int
+            if maxCap == 100 {
+                newPercent = min(max(current, 0), 100)
+            } else {
+                newPercent = min(max(Int(floor(Double(current) / Double(maxCap) * 100.0)), 0), 100)
+            }
+
             let powerSourceState = desc[kIOPSPowerSourceStateKey as String] as? String
             let newPlugged = powerSourceState == (kIOPSACPowerValue as String)
             let newCharging = (desc[kIOPSIsChargingKey as String] as? Bool ?? false) || newPlugged
+
+            let stateChanged = newPercent != percentage
+                || newCharging != isCharging
+                || newPlugged != isPluggedIn
+                || lowPower != isLowPowerMode
 
             let pluggedChanged = newPlugged != isPluggedIn
             let lowPowerChanged = lowPower != isLowPowerMode
@@ -97,6 +118,10 @@ public final class BatteryService {
                 lastAlertedLowLevel = 100
             } else if hitLowThreshold {
                 lastAlertedLowLevel = newPercent
+            }
+
+            if stateChanged {
+                onBatteryStateUpdated?(newPercent, newCharging, newPlugged, lowPower)
             }
 
             if emitHUD && hasPrimed && (pluggedChanged || lowPowerChanged || hitFull || hitLowThreshold) {

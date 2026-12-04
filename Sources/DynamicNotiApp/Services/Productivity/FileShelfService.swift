@@ -60,6 +60,18 @@ public final class FileShelfService {
         }
     }
 
+    public func copyItemToPasteboard(_ item: ShelfItem) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let ext = item.url.pathExtension.lowercased()
+        if ["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].contains(ext),
+           let image = NSImage(contentsOf: item.url) {
+            pb.writeObjects([image, item.url as NSURL])
+        } else {
+            pb.writeObjects([item.url as NSURL])
+        }
+    }
+
     public func icon(for item: ShelfItem) -> NSImage {
         NSWorkspace.shared.icon(forFile: item.url.path)
     }

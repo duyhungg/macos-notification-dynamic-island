@@ -34,8 +34,11 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
     case media
     case timer
     case shelf
+    case clipboard
+    case notes
     case calendar
     case mirror
+    case system
 
     public var id: String { rawValue }
 
@@ -44,8 +47,11 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
         case .media: return "Media"
         case .timer: return "Timer"
         case .shelf: return "Shelf"
+        case .clipboard: return "Clips"
+        case .notes: return "Notes"
         case .calendar: return "Calendar"
         case .mirror: return "Mirror"
+        case .system: return "System"
         }
     }
 
@@ -54,8 +60,11 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
         case .media: return "music.note"
         case .timer: return "timer"
         case .shelf: return "tray.and.arrow.down.fill"
+        case .clipboard: return "doc.on.clipboard.fill"
+        case .notes: return "note.text"
         case .calendar: return "calendar"
         case .mirror: return "camera.fill"
+        case .system: return "cpu"
         }
     }
 }
@@ -156,15 +165,22 @@ public struct AudioOutputDevice: Sendable, Equatable, Identifiable {
 
 public enum SystemHUDKind: Sendable, Equatable {
     case volume(level: Double, isMuted: Bool)
+    case brightness(level: Double)
     case battery(percentage: Int, isCharging: Bool, isLowPower: Bool)
-    case bluetooth(deviceName: String, symbolName: String, batteryLevel: Int?)
+    case bluetooth(deviceName: String, symbolName: String, batteryLevel: Int?, leftBattery: Int? = nil, rightBattery: Int? = nil, caseBattery: Int? = nil)
+    case capsLock(isOn: Bool)
+    case inputSource(name: String, shortCode: String, isVietnamese: Bool)
+    case screenshot(fileName: String, isVideo: Bool)
+    case downloadComplete(fileName: String)
     case customToast(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor)
 
     public var defaultDuration: TimeInterval {
         switch self {
-        case .volume: return 1.6
+        case .volume, .brightness: return 1.6
+        case .capsLock, .inputSource: return 1.5
         case .battery: return 2.4
-        case .bluetooth: return 2.8
+        case .bluetooth: return 3.0
+        case .screenshot, .downloadComplete: return 2.8
         case .customToast: return 3.0
         }
     }
@@ -174,6 +190,9 @@ public enum LiveActivityKind: Sendable, Equatable {
     case media(title: String, artist: String, isPlaying: Bool, accentColor: IslandColor)
     case timer(label: String, remaining: TimeInterval, total: TimeInterval, isRunning: Bool)
     case recording(elapsed: TimeInterval)
+    case keepAwake(remaining: TimeInterval?)
+    case networkMonitor(downBytesPerSec: UInt64, upBytesPerSec: UInt64)
+    case download(fileName: String, bytesDownloaded: UInt64)
     case microphone(appHint: String?)
     case custom(id: String, title: String, subtitle: String?, progress: Double?, symbolName: String, accentColor: IslandColor)
 }

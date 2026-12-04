@@ -45,10 +45,16 @@ public struct ExpandedDeckView: View {
                     TimerWidget(coordinator: coordinator)
                 case .shelf:
                     FileShelfWidget(coordinator: coordinator)
+                case .clipboard:
+                    ClipboardWidget(coordinator: coordinator)
+                case .notes:
+                    QuickNotesWidget(coordinator: coordinator)
                 case .calendar:
                     CalendarWidget(coordinator: coordinator)
                 case .mirror:
                     CameraMirrorWidget(coordinator: coordinator)
+                case .system:
+                    SystemMonitorWidget(coordinator: coordinator)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -65,6 +71,36 @@ public struct ExpandedDeckView: View {
             HStack(spacing: 7) {
                 if coordinator.isMicrophoneActive {
                     micChip
+                }
+
+                if coordinator.isKeepAwakeActive {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.yellow)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Color.yellow.opacity(0.18), in: Capsule())
+                        .help("Keep Awake is ON")
+                }
+
+                if coordinator.isQuietFocusActive {
+                    Image(systemName: "moon.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.indigo)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Color.indigo.opacity(0.22), in: Capsule())
+                        .help("Quiet Focus is ON")
+                }
+
+                if coordinator.isCapsLockOn {
+                    Text("⇪")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.yellow, in: Capsule())
+                        .help("Caps Lock is ON")
                 }
 
                 if coordinator.batteryService.hasBattery {
@@ -98,20 +134,20 @@ public struct ExpandedDeckView: View {
 
     /// Full-width unobstructed tab switcher positioned below the physical notch.
     private var moduleTabBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 3) {
             ForEach(coordinator.preferences.enabledTabs) { tab in
                 Button {
                     coordinator.selectTab(tab)
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 3.5) {
                         Image(systemName: tab.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 9.5, weight: .semibold))
                         Text(tab.title)
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundStyle(tab == activeTab ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 5)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
                     .background(

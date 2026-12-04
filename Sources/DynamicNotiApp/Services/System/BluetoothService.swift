@@ -1,12 +1,15 @@
+import DynamicNotiCore
 import Foundation
 import IOBluetooth
 
-/// Listens for Bluetooth device connections (AirPods, headphones, peripherals)
-/// and delivers instant Dynamic Island connection banners.
+/// Listens for Bluetooth device connections (AirPods, headphones, peripherals),
+/// extracts individual Left / Right / Case battery levels, and provides live connected battery list.
 @MainActor
 public final class BluetoothService: NSObject {
-    public var onDeviceConnected: ((String, String, Int?) -> Void)?
+    public var onDeviceConnected: ((BluetoothBatteryDetails) -> Void)?
+    public var onConnectedDevicesUpdated: (([BluetoothBatteryDetails]) -> Void)?
 
+    public private(set) var connectedDevices: [BluetoothBatteryDetails] = []
     private var notificationRef: IOBluetoothUserNotification?
 
     public override init() {
@@ -19,6 +22,7 @@ public final class BluetoothService: NSObject {
             forConnectNotifications: self,
             selector: #selector(handleDeviceConnected(_:device:))
         )
+        refreshConnectedBatteries()
     }
 
     public func stop() {
@@ -26,39 +30,48 @@ public final class BluetoothService: NSObject {
         notificationRef = nil
     }
 
+    public func refreshConnectedBatteries() {
+        Task { @MainActor [weak self] in
+            let devices = await Task.detached(priority: .utility) {
+                Self.queryAllBatteryDevices()
+            }.value
+            guard let self else { return }
+            self.connectedDevices = devices
+            self.onConnectedDevicesUpdated?(devices)
+        }
+    }
+
     @objc nonisolated private func handleDeviceConnected(_ notification: IOBluetoothUserNotification, device: IOBluetoothDevice) {
         let name = device.name ?? "Bluetooth Device"
-        let symbol = Self.symbol(for: name)
+        let symbol = BluetoothBatteryParser.symbol(for: name)
         let address = device.addressString ?? ""
 
-        Task.detached(priority: .utility) {
-            let battery = Self.lookupBatteryPercentage(deviceName: name, address: address)
-            await MainActor.run { [weak self] in
-                self?.onDeviceConnected?(name, symbol, battery)
-            }
+        Task { @MainActor [weak self] in
+            let (all, matched) = await Task.detached(priority: .utility) {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                let all = Self.queryAllBatteryDevices()
+                let matched = BluetoothBatteryParser.matchDevice(in: all, name: name, address: address)
+                    ?? BluetoothBatteryDetails(name: name, address: address, symbolName: symbol)
+                return (all, matched)
+            }.value
+
+            guard let self else { return }
+            self.connectedDevices = all
+            self.onConnectedDevicesUpdated?(all)
+            self.onDeviceConnected?(matched)
         }
     }
 
-    private nonisolated static func symbol(for name: String) -> String {
-        let lower = name.lowercased()
-        if lower.contains("airpods pro") { return "airpodspro" }
-        if lower.contains("airpods max") { return "airpodsmax" }
-        if lower.contains("airpods") { return "airpods" }
-        if lower.contains("beats") || lower.contains("headphone") || lower.contains("wh-") || lower.contains("qc") {
-            return "headphones"
-        }
-        if lower.contains("keyboard") { return "keyboard" }
-        if lower.contains("mouse") { return "computermouse" }
-        if lower.contains("trackpad") { return "rectangle.and.hand.point.up.left.filled" }
-        if lower.contains("speaker") || lower.contains("homepod") { return "hifispeaker.fill" }
-        return "wave.3.right"
+    private nonisolated static func queryAllBatteryDevices() -> [BluetoothBatteryDetails] {
+        let out1 = runIOReg(arguments: ["-r", "-k", "BatteryPercent"])
+        let out2 = runIOReg(arguments: ["-r", "-k", "BatteryPercentLeft"])
+        return BluetoothBatteryParser.parseIORegOutput(out1 + "\n" + out2)
     }
 
-    /// Reads optional Bluetooth battery metadata from AppleDeviceManagementHIDEventService via `ioreg`.
-    private nonisolated static func lookupBatteryPercentage(deviceName: String, address: String) -> Int? {
+    private nonisolated static func runIOReg(arguments: [String]) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/ioreg")
-        process.arguments = ["-r", "-k", "BatteryPercent"]
+        process.arguments = arguments
 
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -68,27 +81,9 @@ public final class BluetoothService: NSObject {
             try process.run()
             process.waitUntilExit()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            guard let output = String(data: data, encoding: .utf8) else { return nil }
-
-            let blocks = output.components(separatedBy: "+-o ")
-            let normalizedAddr = address.lowercased().replacingOccurrences(of: "-", with: ":")
-            for block in blocks {
-                let lower = block.lowercased()
-                let matchesName = !deviceName.isEmpty && lower.contains(deviceName.lowercased())
-                let matchesAddr = !normalizedAddr.isEmpty && lower.contains(normalizedAddr)
-                guard matchesName || matchesAddr else { continue }
-
-                if let range = block.range(of: "\"BatteryPercent\" = ") {
-                    let after = block[range.upperBound...]
-                    let digits = after.prefix { $0.isNumber }
-                    if let pct = Int(digits) {
-                        return min(max(pct, 0), 100)
-                    }
-                }
-            }
+            return String(data: data, encoding: .utf8) ?? ""
         } catch {
-            return nil
+            return ""
         }
-        return nil
     }
 }

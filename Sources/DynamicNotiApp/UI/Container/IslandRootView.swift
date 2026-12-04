@@ -112,6 +112,10 @@ public struct IslandRootView: View {
             if !phase.isExpanded {
                 if coordinator.isRecordingVideo {
                     coordinator.dispatch(.selectTab(.mirror))
+                } else if case .transientHUD(.screenshot) = phase {
+                    coordinator.dispatch(.selectTab(.shelf))
+                } else if case .transientHUD(.downloadComplete) = phase {
+                    coordinator.dispatch(.selectTab(.shelf))
                 }
                 coordinator.dispatch(.clicked)
             }

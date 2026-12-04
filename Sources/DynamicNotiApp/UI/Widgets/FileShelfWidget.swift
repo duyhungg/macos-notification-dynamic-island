@@ -139,6 +139,7 @@ public struct FileShelfWidget: View {
             coordinator.shelfService.openItem(item)
         }
         .contextMenu {
+            Button("Copy") { coordinator.shelfService.copyItemToPasteboard(item) }
             Button("Open") { coordinator.shelfService.openItem(item) }
             Button("Reveal in Finder") { coordinator.shelfService.revealInFinder(item) }
             Button("Share via AirDrop") { coordinator.shelfService.shareViaAirDrop([item.url]) }

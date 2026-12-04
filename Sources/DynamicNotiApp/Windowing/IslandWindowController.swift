@@ -20,6 +20,15 @@ public final class IslandWindowController {
         self.hostingView.autoresizingMask = [.width, .height]
 
         panel.contentView = hostingView
+        panel.canBecomeKeyProvider = { [weak self] in
+            guard let self else { return false }
+            switch self.coordinator.phase {
+            case .expanded(.notes), .expanded(.clipboard), .expanded(.calendar):
+                return true
+            default:
+                return false
+            }
+        }
 
         wireCallbacks()
     }
@@ -139,9 +148,20 @@ public final class IslandWindowController {
             }
         }
 
-        coordinator.onPhaseChanged = { [weak self] _ in
+        coordinator.onPhaseChanged = { [weak self] newPhase in
             guard let self else { return }
             self.syncPanelMousePassthrough(cursorLocation: NSEvent.mouseLocation)
+            switch newPhase {
+            case .expanded(.notes):
+                // Allow immediate typing in Quick Notes without stealing focus during normal hover on other tabs
+                if self.coordinator.machineState.isPinnedOpen {
+                    self.panel.makeKey()
+                }
+            default:
+                if self.panel.isKeyWindow {
+                    self.panel.resignKey()
+                }
+            }
         }
 
         // Global mouse hover, drag-near-notch, Escape & Option+Space hotkey

@@ -67,6 +67,21 @@ public struct CompactWingView: View {
                         .foregroundStyle(Color.red)
                 }
 
+            case .keepAwake:
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.yellow)
+
+            case .networkMonitor:
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.cyan)
+
+            case .download:
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.blue)
+
             case .microphone:
                 HStack(spacing: 5) {
                     Circle()
@@ -122,6 +137,34 @@ public struct CompactWingView: View {
                 .monospacedDigit()
                 .foregroundStyle(Color.red)
 
+        case .keepAwake(let remaining):
+            if let remaining {
+                Text(MediaTrack.formatDuration(remaining))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.yellow)
+            } else {
+                Text("AWAKE")
+                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.yellow)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(Color.yellow.opacity(0.18), in: Capsule())
+            }
+
+        case .networkMonitor(let down, _):
+            Text("↓\(SystemMetricsSnapshot.formatCompactSpeed(down))")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.cyan)
+
+        case .download(_, let bytes):
+            let mb = Double(bytes) / 1_048_576.0
+            Text(mb >= 1 ? String(format: "%.1f MB", mb) : "\(max(1, bytes / 1024)) KB")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.blue)
+
         case .microphone:
             Text("LIVE")
                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
@@ -156,6 +199,19 @@ public struct CompactWingView: View {
             Circle()
                 .fill(Color.red)
                 .frame(width: 6, height: 6)
+        case .keepAwake:
+            Image(systemName: "cup.and.saucer.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.yellow)
+        case .networkMonitor(let down, _):
+            Text("↓\(SystemMetricsSnapshot.formatCompactSpeed(down))")
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.cyan)
+        case .download:
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.blue)
         case .microphone:
             Circle()
                 .fill(Color.orange)
