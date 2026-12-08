@@ -14,6 +14,8 @@ public final class GlobalInteractionMonitor {
     public var onDragNearNotchEntered: (() -> Void)?
     public var onDragNearNotchExited: (() -> Void)?
     public var onHotkeyTriggered: (() -> Void)?
+    public var onAreaScreenshotHotkey: (() -> Void)?
+    public var onFullScreenshotHotkey: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
     public var onScreenCursorChanged: (() -> Void)?
     public var onTopEdgeApproachedWhileHidden: (() -> Void)?
@@ -49,6 +51,8 @@ public final class GlobalInteractionMonitor {
     private var lastPolledLocation: NSPoint = .zero
 
     private var hotKeyRef: EventHotKeyRef?
+    private var areaShotHotKeyRef: EventHotKeyRef?
+    private var fullShotHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
     public init() {}
@@ -280,11 +284,32 @@ public final class GlobalInteractionMonitor {
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, _, userData -> OSStatus in
-                guard let userData else { return noErr }
+            { _, event, userData -> OSStatus in
+                guard let userData, let event else { return noErr }
+                var hotKeyID = EventHotKeyID()
+                let status = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hotKeyID
+                )
+                guard status == noErr else { return noErr }
+                let id = hotKeyID.id
                 let monitor = Unmanaged<GlobalInteractionMonitor>.fromOpaque(userData).takeUnretainedValue()
                 Task { @MainActor in
-                    monitor.onHotkeyTriggered?()
+                    switch id {
+                    case 1:
+                        monitor.onHotkeyTriggered?()
+                    case 2:
+                        monitor.onAreaScreenshotHotkey?()
+                    case 3:
+                        monitor.onFullScreenshotHotkey?()
+                    default:
+                        break
+                    }
                 }
                 return noErr
             },
@@ -294,14 +319,30 @@ public final class GlobalInteractionMonitor {
             &eventHandlerRef
         )
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x444E5449), id: 1) // 'DNTI'
+        let signature = OSType(0x444E5449) // 'DNTI'
         RegisterEventHotKey(
             UInt32(kVK_Space),
             UInt32(optionKey),
-            hotKeyID,
+            EventHotKeyID(signature: signature, id: 1),
             GetApplicationEventTarget(),
             0,
             &hotKeyRef
+        )
+        RegisterEventHotKey(
+            UInt32(kVK_ANSI_S),
+            UInt32(cmdKey | shiftKey),
+            EventHotKeyID(signature: signature, id: 2),
+            GetApplicationEventTarget(),
+            0,
+            &areaShotHotKeyRef
+        )
+        RegisterEventHotKey(
+            UInt32(kVK_ANSI_F),
+            UInt32(cmdKey | shiftKey),
+            EventHotKeyID(signature: signature, id: 3),
+            GetApplicationEventTarget(),
+            0,
+            &fullShotHotKeyRef
         )
     }
 
@@ -309,6 +350,14 @@ public final class GlobalInteractionMonitor {
         if let ref = hotKeyRef {
             UnregisterEventHotKey(ref)
             hotKeyRef = nil
+        }
+        if let ref = areaShotHotKeyRef {
+            UnregisterEventHotKey(ref)
+            areaShotHotKeyRef = nil
+        }
+        if let ref = fullShotHotKeyRef {
+            UnregisterEventHotKey(ref)
+            fullShotHotKeyRef = nil
         }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)

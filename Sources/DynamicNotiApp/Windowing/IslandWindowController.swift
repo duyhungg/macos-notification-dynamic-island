@@ -232,6 +232,12 @@ public final class IslandWindowController {
         interactionMonitor.onHotkeyTriggered = { [weak self] in
             self?.coordinator.dispatch(.hotkeyToggled)
         }
+        interactionMonitor.onAreaScreenshotHotkey = { [weak self] in
+            self?.coordinator.captureScreenshot(.area)
+        }
+        interactionMonitor.onFullScreenshotHotkey = { [weak self] in
+            self?.coordinator.captureScreenshot(.fullScreen)
+        }
         interactionMonitor.onEscapePressed = { [weak self] in
             self?.coordinator.dispatch(.escapePressed)
         }

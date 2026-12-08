@@ -53,6 +53,24 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         enabledItem.target = self
         menu.addItem(enabledItem)
 
+        let areaShotItem = NSMenuItem(
+            title: "Capture Area → Copy (⌘⇧S)",
+            action: #selector(captureArea),
+            keyEquivalent: ""
+        )
+        areaShotItem.target = self
+        menu.addItem(areaShotItem)
+
+        let fullShotItem = NSMenuItem(
+            title: "Capture Full Screen → Copy (⌘⇧F)",
+            action: #selector(captureFullScreen),
+            keyEquivalent: ""
+        )
+        fullShotItem.target = self
+        menu.addItem(fullShotItem)
+
+        menu.addItem(.separator())
+
         let testItem = NSMenuItem(
             title: "Preview Test Banner",
             action: #selector(sendTestBanner),
@@ -88,6 +106,14 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleEnabled() {
         coordinator.toggleEnabled()
+    }
+
+    @objc private func captureArea() {
+        coordinator.captureScreenshot(.area)
+    }
+
+    @objc private func captureFullScreen() {
+        coordinator.captureScreenshot(.fullScreen)
     }
 
     @objc private func sendTestBanner() {

@@ -76,6 +76,7 @@ public final class IslandCoordinator {
     public let timerService = TimerService()
     public let shelfService = FileShelfService()
     public let screenshotService = ScreenshotWatcherService()
+    public let quickScreenshotService = QuickScreenshotService()
     public let downloadsService = DownloadsWatcherService()
     public let clipboardService = ClipboardService()
     public let notesService = QuickNotesService()
@@ -298,6 +299,12 @@ public final class IslandCoordinator {
     }
 
     // MARK: - Demo Triggers (for testing & Settings preview)
+
+    public func captureScreenshot(_ mode: QuickScreenshotService.CaptureMode) {
+        quickScreenshotService.capture(mode) { [weak self] in
+            self?.collapse()
+        }
+    }
 
     public func triggerTestHUD() {
         presentHUD(.customToast(
@@ -539,6 +546,27 @@ public final class IslandCoordinator {
             if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
                 self.presentHUD(.inputSource(name: name, shortCode: shortCode, isVietnamese: isVN))
             }
+        }
+
+        quickScreenshotService.onCaptureCompleted = { [weak self] url, mode in
+            guard let self else { return }
+            self.shelfService.addFiles([url])
+            self.presentHUD(.customToast(
+                title: "\(mode.label) Copied",
+                subtitle: "Press ⌘V to paste anywhere",
+                symbolName: "doc.on.clipboard.fill",
+                accentColor: .accentGreen
+            ), duration: 2.6)
+        }
+
+        quickScreenshotService.onCaptureFailed = { [weak self] message in
+            guard let self else { return }
+            self.presentHUD(.customToast(
+                title: "Screenshot Failed",
+                subtitle: message,
+                symbolName: "exclamationmark.triangle.fill",
+                accentColor: .accentOrange
+            ), duration: 3.0)
         }
 
         clipboardService.onEntriesChanged = { [weak self] entries in
