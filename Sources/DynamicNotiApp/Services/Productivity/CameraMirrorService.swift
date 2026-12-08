@@ -54,7 +54,7 @@ public final class CameraMirrorService {
     public static var capturesDirectory: URL {
         let base = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let dir = base.appendingPathComponent("DynamicNoti", isDirectory: true)
+        let dir = base.appendingPathComponent("Notch Space", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -355,7 +355,7 @@ public final class CameraMirrorService {
         let df = DateFormatter()
         df.dateFormat = "yyyyMMdd_HHmmss"
         let stamp = df.string(from: Date())
-        return capturesDirectory.appendingPathComponent("DynamicNoti_\(prefix)_\(stamp).\(ext)")
+        return capturesDirectory.appendingPathComponent("NotchSpace_\(prefix)_\(stamp).\(ext)")
     }
 
     // MARK: - Non-Isolated AVFoundation Workers (Swift 6 safe)

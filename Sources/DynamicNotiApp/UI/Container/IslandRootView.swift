@@ -13,8 +13,8 @@ public struct IslandRootView: View {
     public var body: some View {
         let dims = coordinator.currentDimensions
         let phase = coordinator.phase
-        let earPadding: CGFloat = dims.usesConcaveEars ? 14 : 0
-        let totalWidth = dims.width + earPadding * 2
+        let earPadding: CGFloat = 0
+        let totalWidth = dims.width
 
         ZStack(alignment: .top) {
             Color.clear
@@ -43,7 +43,7 @@ public struct IslandRootView: View {
         let shape = NotchShape(
             topCornerRadius: dims.topCornerRadius,
             bottomCornerRadius: dims.bottomCornerRadius,
-            earRadius: dims.usesConcaveEars ? 11 : 0
+            earRadius: 0
         )
 
         ZStack {
@@ -72,18 +72,7 @@ public struct IslandRootView: View {
         .frame(width: totalWidth, height: dims.height)
         .clipShape(shape)
         .overlay {
-            let borderOpacity: Double = {
-                switch phase {
-                case .expanded, .dragTarget:
-                    return 0.16
-                case .transientHUD:
-                    return 0.14
-                case .compact:
-                    return dims.usesConcaveEars ? 0.08 : 0.16
-                case .idle, .hidden:
-                    return dims.usesConcaveEars ? 0.0 : 0.16
-                }
-            }()
+            let borderOpacity: Double = dims.usesConcaveEars ? 0.0 : 0.16
 
             if borderOpacity > 0 {
                 shape

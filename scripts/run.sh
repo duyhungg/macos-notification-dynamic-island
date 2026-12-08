@@ -9,5 +9,5 @@ CONFIG="${1:-debug}"
 pkill -x DynamicNotiApp 2>/dev/null || true
 sleep 0.2
 
-echo "==> Launching DynamicNoti.app..."
-open "$ROOT_DIR/build/DynamicNoti.app"
+echo "==> Launching Notch Space.app..."
+open "$ROOT_DIR/build/Notch Space.app"

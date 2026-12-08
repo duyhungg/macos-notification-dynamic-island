@@ -105,8 +105,7 @@ public struct NotchGeometry: Sendable, Equatable {
 
     /// Computes exact pill rect inside panel coordinate space (origin top-left in SwiftUI).
     public func pillRectInSwiftUI(for dimensions: IslandVisualDimensions) -> CGRect {
-        let earPadding: CGFloat = dimensions.usesConcaveEars ? 14 : 0
-        let totalWidth = dimensions.width + earPadding * 2
+        let totalWidth = dimensions.width
         let x = (panelSize.width - totalWidth) / 2.0
         let y = dimensions.topOffset
         return CGRect(x: x, y: y, width: totalWidth, height: dimensions.height)
@@ -224,8 +223,8 @@ public enum NotchGeometryCalculator {
             )
 
         case .compact:
-            // Guarantee generous left & right visible wings strictly outside notchDeadZoneWidth
-            let wingSpan: CGFloat = hasDualActivities ? 190 : 136
+            // Sleek left & right visible wings strictly outside notchDeadZoneWidth
+            let wingSpan: CGFloat = hasDualActivities ? 146 : 98
             let targetWidth = attached ? (geometry.notchDeadZoneWidth + wingSpan) : (baseWidth + wingSpan)
             let height = max(baseHeight + 2, 34)
             return IslandVisualDimensions(

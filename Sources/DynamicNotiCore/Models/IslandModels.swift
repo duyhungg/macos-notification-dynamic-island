@@ -192,6 +192,7 @@ public enum LiveActivityKind: Sendable, Equatable {
     case recording(elapsed: TimeInterval)
     case keepAwake(remaining: TimeInterval?)
     case networkMonitor(downBytesPerSec: UInt64, upBytesPerSec: UInt64)
+    case thermalMonitor(tempC: Double?, fanRPM: Int?, alertLevel: ThermalAlertLevel)
     case download(fileName: String, bytesDownloaded: UInt64)
     case microphone(appHint: String?)
     case custom(id: String, title: String, subtitle: String?, progress: Double?, symbolName: String, accentColor: IslandColor)

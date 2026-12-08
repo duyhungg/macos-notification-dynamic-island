@@ -98,7 +98,7 @@ public final class LyricsService {
     private nonisolated static func querySingle(url: URL) async -> ParsedLyrics? {
         var req = URLRequest(url: url)
         req.timeoutInterval = 8
-        req.setValue("DynamicNoti/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("NotchSpace/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let record = try? JSONDecoder().decode(LRCLIBRecord.self, from: data) else {
@@ -110,7 +110,7 @@ public final class LyricsService {
     private nonisolated static func querySearch(url: URL) async -> ParsedLyrics? {
         var req = URLRequest(url: url)
         req.timeoutInterval = 8
-        req.setValue("DynamicNoti/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("NotchSpace/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let list = try? JSONDecoder().decode([LRCLIBRecord].self, from: data) else {

@@ -14,6 +14,10 @@ let package = Package(
         .executable(
             name: "DynamicNotiApp",
             targets: ["DynamicNotiApp"]
+        ),
+        .executable(
+            name: "DynamicNotiFanHelper",
+            targets: ["DynamicNotiFanHelper"]
         )
     ],
     targets: [
@@ -38,6 +42,15 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreImage"),
                 .linkedFramework("QuartzCore")
+            ]
+        ),
+        .executableTarget(
+            name: "DynamicNotiFanHelper",
+            dependencies: ["DynamicNotiCore"],
+            path: "Sources/DynamicNotiFanHelper",
+            linkerSettings: [
+                .linkedFramework("IOKit"),
+                .linkedFramework("Foundation")
             ]
         ),
         .testTarget(

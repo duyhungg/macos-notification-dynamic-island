@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>DynamicNoti</string>
+    <string>Notch Space</string>
     <key>CFBundleExecutable</key>
     <string>DynamicNotiApp</string>
     <key>CFBundleIconFile</key>
@@ -15,7 +15,7 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>DynamicNoti</string>
+    <string>Notch Space</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -33,24 +33,25 @@
     <key>NSSupportsSuddenTermination</key>
     <false/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>DynamicNoti uses Automation to display and control playback from Apple Music, Spotify, and YouTube in web browsers (Chrome, Safari, Arc, Brave, Edge) inside the Dynamic Island.</string>
+    <string>Notch Space uses Automation to display and control playback from Apple Music, Spotify, and YouTube in web browsers (Chrome, Safari, Arc, Brave, Edge) inside the Dynamic Island.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>DynamicNoti detects Bluetooth audio device connections (such as AirPods) to display live connection banners.</string>
+    <string>Notch Space detects Bluetooth audio device connections (such as AirPods) to display live connection banners.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>DynamicNoti reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
+    <string>Notch Space reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>DynamicNoti reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
+    <string>Notch Space reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
     <key>NSCameraUsageDescription</key>
-    <string>DynamicNoti uses the camera strictly on-demand when you open the Quick Mirror tab to preview, take photos, or record videos.</string>
+    <string>Notch Space uses the camera strictly on-demand when you open the Quick Mirror tab to preview, take photos, or record videos.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>DynamicNoti uses the microphone only when recording video from the Camera Mirror tab.</string>
+    <string>Notch Space uses the microphone only when recording video from the Camera Mirror tab.</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>com.duyhung.dynamicnoti.url</string>
+            <string>com.duyhung.notchspace.url</string>
             <key>CFBundleURLSchemes</key>
             <array>
+                <string>notchspace</string>
                 <string>dynamicnoti</string>
             </array>
         </dict>

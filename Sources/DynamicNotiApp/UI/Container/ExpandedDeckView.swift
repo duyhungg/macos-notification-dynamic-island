@@ -110,7 +110,7 @@ public struct ExpandedDeckView: View {
                         Circle()
                             .fill(Color.green.opacity(0.85))
                             .frame(width: 6, height: 6)
-                        Text("DynamicNoti")
+                        Text("Notch Space")
                             .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(Color.white.opacity(0.62))
                             .lineLimit(1)

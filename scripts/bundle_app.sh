@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${1:-release}"
-APP_NAME="DynamicNoti"
+APP_NAME="Notch Space"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/${APP_NAME}.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
@@ -20,7 +20,9 @@ echo "==> Building ${APP_NAME} (${CONFIG})..."
 cd "$ROOT_DIR"
 swift build -c "$CONFIG" --disable-sandbox --cache-path "$CACHE_ROOT/swiftpm" --scratch-path "$ROOT_DIR/.build"
 
-BIN_PATH="$(swift build -c "$CONFIG" --disable-sandbox --cache-path "$CACHE_ROOT/swiftpm" --scratch-path "$ROOT_DIR/.build" --show-bin-path)/DynamicNotiApp"
+BIN_DIR="$(swift build -c "$CONFIG" --disable-sandbox --cache-path "$CACHE_ROOT/swiftpm" --scratch-path "$ROOT_DIR/.build" --show-bin-path)"
+BIN_PATH="$BIN_DIR/DynamicNotiApp"
+HELPER_BIN_PATH="$BIN_DIR/DynamicNotiFanHelper"
 if [[ ! -f "$BIN_PATH" ]]; then
     echo "Error: Binary not found at $BIN_PATH" >&2
     exit 1
@@ -28,10 +30,14 @@ fi
 
 echo "==> Assembling ${APP_BUNDLE}..."
 rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$MACOS_DIR" "$RESOURCES_DIR" "$CONTENTS_DIR/Helpers"
 
 cp "$BIN_PATH" "$MACOS_DIR/DynamicNotiApp"
 chmod +x "$MACOS_DIR/DynamicNotiApp"
+if [[ -f "$HELPER_BIN_PATH" ]]; then
+    cp "$HELPER_BIN_PATH" "$CONTENTS_DIR/Helpers/DynamicNotiFanHelper"
+    chmod +x "$CONTENTS_DIR/Helpers/DynamicNotiFanHelper"
+fi
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 
 if [[ -f "$ROOT_DIR/scripts/generate_icon.swift" ]]; then

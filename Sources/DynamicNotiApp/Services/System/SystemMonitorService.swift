@@ -14,6 +14,7 @@ public final class SystemMonitorService {
     private var sampleTask: Task<Void, Never>?
     private var previousCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
     private var previousNetBytes: (rx: UInt64, tx: UInt64, timestamp: Date)?
+    private let thermalReader = ThermalAndFanReader()
 
     public init() {}
 
@@ -33,6 +34,7 @@ public final class SystemMonitorService {
         let net0 = Self.readNetworkBytes()
         previousNetBytes = (net0.rx, net0.tx, Date())
         metrics.memoryUsedGB = Self.readMemoryUsedGB()
+        metrics.thermal = thermalReader.readSnapshot()
         onMetricsUpdated?(metrics)
 
         sampleTask = Task { @MainActor [weak self] in
@@ -85,6 +87,9 @@ public final class SystemMonitorService {
             next.uploadBytesPerSec = UInt64(Double(txDelta) / dt)
         }
         previousNetBytes = (net.rx, net.tx, now)
+
+        // Thermal & Fan Telemetry (AppleSMC + IOHIDEventSystem)
+        next.thermal = thermalReader.readSnapshot()
 
         metrics = next
         onMetricsUpdated?(next)

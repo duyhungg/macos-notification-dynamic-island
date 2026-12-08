@@ -163,7 +163,7 @@ public struct CameraMirrorWidget: View {
                             .background(Color.black.opacity(0.55), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("Open ~/Pictures/DynamicNoti")
+                    .help("Open ~/Pictures/Notch Space")
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
@@ -202,7 +202,7 @@ public struct CameraMirrorWidget: View {
                         .background(Color.white, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help("Take Photo (saves to ~/Pictures/DynamicNoti & File Shelf)")
+                    .help("Take Photo (saves to ~/Pictures/Notch Space & File Shelf)")
 
                     // Video Record / Stop Button
                     Button {

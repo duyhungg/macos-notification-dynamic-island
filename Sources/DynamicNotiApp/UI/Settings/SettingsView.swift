@@ -6,6 +6,7 @@ import SwiftUI
 public struct SettingsView: View {
     @Bindable var coordinator: IslandCoordinator
     public var onClose: (() -> Void)?
+    @State private var customFanRPM: Double = 3200
 
     public init(coordinator: IslandCoordinator, onClose: (() -> Void)? = nil) {
         self.coordinator = coordinator
@@ -34,7 +35,7 @@ public struct SettingsView: View {
             Divider()
 
             HStack {
-                Text("DynamicNoti 1.0")
+                Text("Notch Space 1.0")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -54,7 +55,7 @@ public struct SettingsView: View {
         Form {
             Section("Island Behavior") {
                 Toggle("Enable Dynamic Island", isOn: $coordinator.preferences.isEnabled)
-                Toggle("Launch DynamicNoti at Login", isOn: $coordinator.preferences.launchAtLogin)
+                Toggle("Launch Notch Space at Login", isOn: $coordinator.preferences.launchAtLogin)
                 Toggle("Hide Automatically in Fullscreen Apps", isOn: $coordinator.preferences.hideInFullscreen)
             }
 
@@ -130,7 +131,80 @@ public struct SettingsView: View {
                 Toggle("Quick Camera Mirror (Photo & Video)", isOn: $coordinator.preferences.enableCameraMirror)
                 Toggle("System Monitor, Keep Awake & Bluetooth Devices", isOn: $coordinator.preferences.enableSystemMonitorTab)
                 Toggle("Pin Live Network Speed on Notch", isOn: $coordinator.preferences.pinNetworkOnNotch)
+                Toggle("Pin Live CPU Temperature & Fan RPM on Notch", isOn: $coordinator.preferences.pinThermalOnNotch)
+                Toggle("Overheat Warning Banner (≥ 85°C)", isOn: $coordinator.preferences.enableOverheatAlert)
                 Toggle("Auto Quiet Focus during Pomodoro Timer", isOn: $coordinator.preferences.linkFocusWithTimer)
+            }
+
+            Section("Fan Control (AppleSMC Privileged Helper)") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(coordinator.isFanHelperInstalled ? "Privileged Helper Active" : "Helper Not Installed (Read-Only)")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(
+                            coordinator.fanControlStatusMessage
+                                ?? (coordinator.isFanHelperInstalled
+                                    ? "Mode: \(coordinator.fanControlMode.displayTitle) • Auto-resets on exit, 15s watchdog, or ≥ 95°C"
+                                    : "Requires 1-time Administrator password to install root AppleSMC daemon.")
+                        )
+                        .font(.caption2)
+                        .foregroundStyle(coordinator.fanThermalFailsafeActive ? .red : .secondary)
+                    }
+                    Spacer()
+                    if coordinator.isFanHelperInstalled {
+                        HStack(spacing: 6) {
+                            Button("Update") {
+                                coordinator.fanControlService.installHelper()
+                            }
+                            .disabled(coordinator.isFanControlBusy)
+                            Button("Uninstall") {
+                                coordinator.fanControlService.uninstallHelper()
+                            }
+                            .disabled(coordinator.isFanControlBusy)
+                        }
+                    } else {
+                        Button("Install Helper") {
+                            coordinator.fanControlService.installHelper()
+                        }
+                        .disabled(coordinator.isFanControlBusy)
+                    }
+                }
+
+                if coordinator.isFanHelperInstalled {
+                    let firstFan = coordinator.systemMetrics.thermal.fans.first
+                    let minRPM = Double(firstFan?.minRPM ?? 1200)
+                    let maxRPM = Double(max((firstFan?.minRPM ?? 1200) + 1000, firstFan?.maxRPM ?? 6000))
+
+                    HStack(spacing: 8) {
+                        Button("Auto") {
+                            coordinator.fanControlService.setMode(.auto)
+                        }
+                        Button("Full Blast") {
+                            coordinator.fanControlService.setMode(.fullBlast)
+                        }
+                        Button("Curve 50°–80°C") {
+                            coordinator.fanControlService.setMode(.sensorCurve(minTempC: 50, maxTempC: 80))
+                        }
+                        Spacer()
+                    }
+                    .disabled(coordinator.isFanControlBusy)
+
+                    HStack {
+                        Text("Constant RPM")
+                        Slider(
+                            value: $customFanRPM,
+                            in: minRPM...maxRPM,
+                            step: 100
+                        )
+                        Text("\(Int(customFanRPM))")
+                            .monospacedDigit()
+                            .frame(width: 44, alignment: .trailing)
+                        Button("Apply") {
+                            coordinator.fanControlService.setMode(.constantRPM(Int(customFanRPM)))
+                        }
+                        .disabled(coordinator.isFanControlBusy)
+                    }
+                }
             }
 
             Section("Preview") {
@@ -157,22 +231,22 @@ public struct SettingsView: View {
 
                 apiSnippetRow(
                     label: "Toast Banner",
-                    command: #"open "dynamicnoti://notify?title=Build%20Passed&subtitle=All%20tests%20green&icon=checkmark.circle.fill&color=34C759""#
+                    command: #"open "notchspace://notify?title=Build%20Passed&subtitle=All%20tests%20green&icon=checkmark.circle.fill&color=34C759""#
                 )
 
                 apiSnippetRow(
                     label: "Progress Live Activity",
-                    command: #"open "dynamicnoti://activity?id=build&title=Deploying&progress=0.75&icon=hammer.fill&ttl=30""#
+                    command: #"open "notchspace://activity?id=build&title=Deploying&progress=0.75&icon=hammer.fill&ttl=30""#
                 )
 
                 apiSnippetRow(
                     label: "Start Focus Timer",
-                    command: #"open "dynamicnoti://timer?minutes=25&label=Deep%20Work""#
+                    command: #"open "notchspace://timer?minutes=25&label=Deep%20Work""#
                 )
 
                 apiSnippetRow(
                     label: "Dismiss Activity",
-                    command: #"open "dynamicnoti://dismiss?id=build""#
+                    command: #"open "notchspace://dismiss?id=build""#
                 )
             }
 

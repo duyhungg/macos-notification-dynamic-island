@@ -70,10 +70,10 @@ struct NotchGeometryCalculatorTests {
             #expect(geo.topSafeInset >= 30)
             #expect(geo.notchDeadZoneWidth == geo.notchWidth + 16)
 
-            // Compact wings must clear notch dead zone by >= 60pt on each side
+            // Compact wings must clear notch dead zone by >= 44pt on each side
             let compactDims = NotchGeometryCalculator.dimensions(for: .compact, geometry: geo)
             let eachCompactWing = (compactDims.width - geo.notchDeadZoneWidth) / 2
-            #expect(eachCompactWing >= 60)
+            #expect(eachCompactWing >= 44)
 
             // Volume/Battery inline HUD wings must clear notch dead zone by >= 100pt on each side
             let volDims = NotchGeometryCalculator.dimensions(for: .transientHUD(.volume(level: 0.6, isMuted: false)), geometry: geo)

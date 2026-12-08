@@ -200,7 +200,7 @@ public struct CalendarWidget: View {
         case .denied:
             permissionPrompt(
                 title: "Calendar Access Disabled",
-                subtitle: "Enable DynamicNoti in Privacy & Security → Calendars.",
+                subtitle: "Enable Notch Space in Privacy & Security → Calendars.",
                 buttonTitle: "Open Privacy Settings"
             ) {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {

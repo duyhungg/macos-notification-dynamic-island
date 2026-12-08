@@ -11,7 +11,8 @@ public enum URLCommand: Sendable, Equatable {
 
 public enum URLCommandParser {
     public static func parse(_ url: URL) -> URLCommand? {
-        guard url.scheme?.lowercased() == "dynamicnoti" else { return nil }
+        let scheme = url.scheme?.lowercased()
+        guard scheme == "notchspace" || scheme == "dynamicnoti" else { return nil }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
         }

@@ -45,7 +45,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
             try? await Task.sleep(nanoseconds: 450_000_000)
             coordinator.presentHUD(
                 .customToast(
-                    title: "DynamicNoti Ready",
+                    title: "Notch Space Ready",
                     subtitle: "Hover notch or press ⌥Space",
                     symbolName: "sparkles",
                     accentColor: .accentBlue
@@ -100,7 +100,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
             backing: .buffered,
             defer: false
         )
-        window.title = "DynamicNoti Settings"
+        window.title = "Notch Space Settings"
         window.contentView = hostingView
         window.delegate = self
         window.isReleasedWhenClosed = false
@@ -142,7 +142,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ",")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit DynamicNoti", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Notch Space", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 

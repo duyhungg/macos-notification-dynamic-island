@@ -18,11 +18,11 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         if let button = statusItem.button {
             let image = NSImage(
                 systemSymbolName: "rectangle.topthird.inset.filled",
-                accessibilityDescription: "DynamicNoti"
+                accessibilityDescription: "Notch Space"
             )
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "DynamicNoti — Dynamic Island for macOS"
+            button.toolTip = "Notch Space — Dynamic Island for macOS"
         }
 
         menu.delegate = self
@@ -32,7 +32,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     public func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let header = NSMenuItem(title: "DynamicNoti 1.0", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "Notch Space 1.0", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
         menu.addItem(.separator())
@@ -74,7 +74,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "Quit DynamicNoti",
+            title: "Quit Notch Space",
             action: #selector(quitApp),
             keyEquivalent: "q"
         )

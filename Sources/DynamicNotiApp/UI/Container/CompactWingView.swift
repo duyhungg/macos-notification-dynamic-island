@@ -21,7 +21,7 @@ public struct CompactWingView: View {
             // Left Wing: Primary activity icon / artwork
             leftWing(primary: primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 12)
+                .padding(.leading, 9)
 
             Spacer()
                 .frame(width: centerGap)
@@ -29,7 +29,7 @@ public struct CompactWingView: View {
             // Right Wing: Live indicator (equalizer / timer readout / secondary badge)
             rightWing(primary: primary, secondary: secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 12)
+                .padding(.trailing, 9)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -76,6 +76,12 @@ public struct CompactWingView: View {
                 Image(systemName: "arrow.up.arrow.down")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Color.cyan)
+
+            case .thermalMonitor(_, _, let alertLevel):
+                let color: Color = alertLevel == .hot ? .red : (alertLevel == .warm ? .orange : .green)
+                Image(systemName: alertLevel == .hot ? "flame.fill" : "thermometer.medium")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(color)
 
             case .download:
                 Image(systemName: "arrow.down.circle.fill")
@@ -158,6 +164,17 @@ public struct CompactWingView: View {
                 .monospacedDigit()
                 .foregroundStyle(Color.cyan)
 
+        case .thermalMonitor(let tempC, let fanRPM, let alertLevel):
+            let color: Color = alertLevel == .hot ? .red : (alertLevel == .warm ? .orange : .green)
+            let tempText = tempC.map { "\(Int($0.rounded()))°" } ?? "--°"
+            let label = (fanRPM ?? 0) > 0
+                ? "\(tempText) \(FanMetrics.formatCompactRPM(fanRPM!))"
+                : tempText
+            Text(label)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(color)
+
         case .download(_, let bytes):
             let mb = Double(bytes) / 1_048_576.0
             Text(mb >= 1 ? String(format: "%.1f MB", mb) : "\(max(1, bytes / 1024)) KB")
@@ -208,6 +225,12 @@ public struct CompactWingView: View {
                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Color.cyan)
+        case .thermalMonitor(let tempC, _, let alertLevel):
+            let color: Color = alertLevel == .hot ? .red : (alertLevel == .warm ? .orange : .green)
+            Text(tempC.map { "\(Int($0.rounded()))°" } ?? "--°")
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(color)
         case .download:
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 10, weight: .semibold))

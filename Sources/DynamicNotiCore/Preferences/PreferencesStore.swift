@@ -22,6 +22,8 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var enableCameraMirror: Bool
     public var enableSystemMonitorTab: Bool
     public var pinNetworkOnNotch: Bool
+    public var pinThermalOnNotch: Bool
+    public var enableOverheatAlert: Bool
     public var linkFocusWithTimer: Bool
     public var launchAtLogin: Bool
 
@@ -47,6 +49,8 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         enableCameraMirror: Bool = true,
         enableSystemMonitorTab: Bool = true,
         pinNetworkOnNotch: Bool = false,
+        pinThermalOnNotch: Bool = false,
+        enableOverheatAlert: Bool = true,
         linkFocusWithTimer: Bool = false,
         launchAtLogin: Bool = false
     ) {
@@ -71,6 +75,8 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.enableCameraMirror = enableCameraMirror
         self.enableSystemMonitorTab = enableSystemMonitorTab
         self.pinNetworkOnNotch = pinNetworkOnNotch
+        self.pinThermalOnNotch = pinThermalOnNotch
+        self.enableOverheatAlert = enableOverheatAlert
         self.linkFocusWithTimer = linkFocusWithTimer
         self.launchAtLogin = launchAtLogin
     }
@@ -99,6 +105,8 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         enableCameraMirror = try c.decodeIfPresent(Bool.self, forKey: .enableCameraMirror) ?? true
         enableSystemMonitorTab = try c.decodeIfPresent(Bool.self, forKey: .enableSystemMonitorTab) ?? true
         pinNetworkOnNotch = try c.decodeIfPresent(Bool.self, forKey: .pinNetworkOnNotch) ?? false
+        pinThermalOnNotch = try c.decodeIfPresent(Bool.self, forKey: .pinThermalOnNotch) ?? false
+        enableOverheatAlert = try c.decodeIfPresent(Bool.self, forKey: .enableOverheatAlert) ?? true
         linkFocusWithTimer = try c.decodeIfPresent(Bool.self, forKey: .linkFocusWithTimer) ?? false
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
     }

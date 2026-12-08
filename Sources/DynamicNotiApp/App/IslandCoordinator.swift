@@ -51,6 +51,11 @@ public final class IslandCoordinator {
     public private(set) var keepAwakeRemaining: TimeInterval?
     public private(set) var isQuietFocusActive: Bool = false
     public private(set) var systemMetrics = SystemMetricsSnapshot()
+    public private(set) var isFanHelperInstalled: Bool = false
+    public private(set) var fanControlMode: FanControlMode = .auto
+    public private(set) var fanThermalFailsafeActive: Bool = false
+    public private(set) var fanControlStatusMessage: String?
+    public private(set) var isFanControlBusy: Bool = false
     public private(set) var bluetoothDevices: [BluetoothBatteryDetails] = []
     public private(set) var currentLyrics: ParsedLyrics?
     public private(set) var isLoadingLyrics: Bool = false
@@ -62,6 +67,7 @@ public final class IslandCoordinator {
     public let keyboardService = KeyboardIndicatorService()
     public let keepAwakeService = KeepAwakeService()
     public let systemMonitorService = SystemMonitorService()
+    public let fanControlService = FanControlService()
     public let batteryService = BatteryService()
     public let bluetoothService = BluetoothService()
     public let fullscreenMonitor = FullscreenMonitor()
@@ -83,6 +89,7 @@ public final class IslandCoordinator {
     public var onOpenSettingsRequested: (() -> Void)?
 
     private let preferencesRepo = PreferencesRepository()
+    private var lastOverheatAlertAt: Date?
     private var hudDismissTask: Task<Void, Never>?
     private var ttlPruneTask: Task<Void, Never>?
     private var captureNoticeTask: Task<Void, Never>?
@@ -149,6 +156,7 @@ public final class IslandCoordinator {
         isCapsLockOn = keyboardService.isCapsLockOn
         currentInputShortCode = keyboardService.currentInputShortCode
         isVietnameseInput = keyboardService.isVietnameseInput
+        fanControlService.start()
     }
 
     public func stopServices() {
@@ -167,6 +175,7 @@ public final class IslandCoordinator {
         screenshotService.stop()
         downloadsService.stop()
         systemMonitorService.stop()
+        fanControlService.stop()
         keepAwakeService.deactivateAwake()
         calendarService.stop()
     }
@@ -292,7 +301,7 @@ public final class IslandCoordinator {
 
     public func triggerTestHUD() {
         presentHUD(.customToast(
-            title: "DynamicNoti Active",
+            title: "Notch Space Active",
             subtitle: "120Hz Native macOS Island",
             symbolName: "sparkles",
             accentColor: .accentBlue
@@ -573,9 +582,20 @@ public final class IslandCoordinator {
             self?.isQuietFocusActive = active
         }
 
+        fanControlService.onStateChanged = { [weak self] in
+            guard let self else { return }
+            self.isFanHelperInstalled = self.fanControlService.isHelperInstalled
+            self.fanControlMode = self.fanControlService.activeMode
+            self.fanThermalFailsafeActive = self.fanControlService.thermalFailsafeActive
+            self.fanControlStatusMessage = self.fanControlService.statusMessage
+            self.isFanControlBusy = self.fanControlService.isBusy
+        }
+
         systemMonitorService.onMetricsUpdated = { [weak self] metrics in
             guard let self else { return }
             self.systemMetrics = metrics
+            var activitiesChanged = false
+
             if self.preferences.pinNetworkOnNotch {
                 self.liveActivities.upsert(LiveActivityItem(
                     id: "system:network",
@@ -585,7 +605,41 @@ public final class IslandCoordinator {
                     ),
                     priority: 40
                 ))
+                activitiesChanged = true
+            }
+
+            if self.preferences.pinThermalOnNotch {
+                self.liveActivities.upsert(LiveActivityItem(
+                    id: "system:thermal",
+                    kind: .thermalMonitor(
+                        tempC: metrics.thermal.peakTempC,
+                        fanRPM: metrics.thermal.primaryFanRPM,
+                        alertLevel: metrics.thermal.alertLevel
+                    ),
+                    priority: 42
+                ))
+                activitiesChanged = true
+            }
+
+            if activitiesChanged {
                 self.syncActivitiesState()
+            }
+
+            if self.preferences.enableOverheatAlert,
+               !self.isQuietFocusActive,
+               metrics.thermal.alertLevel == .hot,
+               let temp = metrics.thermal.peakTempC {
+                let now = Date()
+                if self.lastOverheatAlertAt == nil || now.timeIntervalSince(self.lastOverheatAlertAt!) >= 90 {
+                    self.lastOverheatAlertAt = now
+                    let rpmText = metrics.thermal.primaryFanRPM.map { " • Fan \($0) RPM" } ?? ""
+                    self.presentHUD(.customToast(
+                        title: "High Temperature",
+                        subtitle: "CPU \(Int(temp.rounded()))°C\(rpmText)",
+                        symbolName: "flame.fill",
+                        accentColor: .accentRed
+                    ))
+                }
             }
         }
 
@@ -674,7 +728,9 @@ public final class IslandCoordinator {
         } else {
             inSystemTab = false
         }
-        systemMonitorService.setMonitoringActive(inSystemTab || preferences.pinNetworkOnNotch)
+        systemMonitorService.setMonitoringActive(
+            inSystemTab || preferences.pinNetworkOnNotch || preferences.pinThermalOnNotch
+        )
     }
 
     private func applyPreferencesChange(from old: PreferencesSnapshot) {
@@ -736,6 +792,13 @@ public final class IslandCoordinator {
         if preferences.pinNetworkOnNotch != old.pinNetworkOnNotch {
             if !preferences.pinNetworkOnNotch {
                 liveActivities.remove(id: "system:network")
+                syncActivitiesState()
+            }
+            syncSystemMonitorLifecycle(phase: machineState.phase)
+        }
+        if preferences.pinThermalOnNotch != old.pinThermalOnNotch {
+            if !preferences.pinThermalOnNotch {
+                liveActivities.remove(id: "system:thermal")
                 syncActivitiesState()
             }
             syncSystemMonitorLifecycle(phase: machineState.phase)
