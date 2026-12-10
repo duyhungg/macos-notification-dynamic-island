@@ -82,22 +82,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             menu.addItem(telexItem)
         }
 
-        let areaShotItem = NSMenuItem(
-            title: "Capture Area → Copy (⌘⇧S)",
-            action: #selector(captureArea),
-            keyEquivalent: ""
-        )
-        areaShotItem.target = self
-        menu.addItem(areaShotItem)
-
-        let fullShotItem = NSMenuItem(
-            title: "Capture Full Screen → Copy (⌘⇧F)",
-            action: #selector(captureFullScreen),
-            keyEquivalent: ""
-        )
-        fullShotItem.target = self
-        menu.addItem(fullShotItem)
-
         menu.addItem(.separator())
 
         let testItem = NSMenuItem(
@@ -139,14 +123,6 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleTelex() {
         coordinator.toggleVietnameseTelex()
-    }
-
-    @objc private func captureArea() {
-        coordinator.captureScreenshot(.area)
-    }
-
-    @objc private func captureFullScreen() {
-        coordinator.captureScreenshot(.fullScreen)
     }
 
     @objc private func sendTestBanner() {

@@ -128,7 +128,6 @@ public struct ExpandedDeckView: View {
                 if coordinator.preferences.enableBuiltInTelex {
                     telexModeButton
                 }
-                screenshotMenuButton
                 settingsButton
                 collapseButton
             }
@@ -254,32 +253,6 @@ public struct ExpandedDeckView: View {
         }
         .buttonStyle(.plain)
         .help("Toggle Vietnamese Telex / English (⌃Space)")
-    }
-
-    private var screenshotMenuButton: some View {
-        Menu {
-            Button {
-                coordinator.captureScreenshot(.area)
-            } label: {
-                Label("Capture Area → Copy (⌘⇧S)", systemImage: "viewfinder")
-            }
-
-            Button {
-                coordinator.captureScreenshot(.fullScreen)
-            } label: {
-                Label("Capture Full Screen → Copy (⌘⇧F)", systemImage: "rectangle.dashed.and.paperclip")
-            }
-        } label: {
-            Image(systemName: "viewfinder")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.white.opacity(0.68))
-                .frame(width: 22, height: 22)
-                .background(Color.white.opacity(0.08), in: Circle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Quick Screenshot → Auto Copy (⌘V to paste)")
     }
 
     private var settingsButton: some View {

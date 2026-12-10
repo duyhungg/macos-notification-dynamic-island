@@ -14,8 +14,6 @@ public final class GlobalInteractionMonitor {
     public var onDragNearNotchEntered: (() -> Void)?
     public var onDragNearNotchExited: (() -> Void)?
     public var onHotkeyTriggered: (() -> Void)?
-    public var onAreaScreenshotHotkey: (() -> Void)?
-    public var onFullScreenshotHotkey: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
     public var onScreenCursorChanged: (() -> Void)?
     public var onTopEdgeApproachedWhileHidden: (() -> Void)?
@@ -51,8 +49,6 @@ public final class GlobalInteractionMonitor {
     private var lastPolledLocation: NSPoint = .zero
 
     private var hotKeyRef: EventHotKeyRef?
-    private var areaShotHotKeyRef: EventHotKeyRef?
-    private var fullShotHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
     public init() {}
@@ -296,20 +292,10 @@ public final class GlobalInteractionMonitor {
                     nil,
                     &hotKeyID
                 )
-                guard status == noErr else { return noErr }
-                let id = hotKeyID.id
+                guard status == noErr, hotKeyID.id == 1 else { return noErr }
                 let monitor = Unmanaged<GlobalInteractionMonitor>.fromOpaque(userData).takeUnretainedValue()
                 Task { @MainActor in
-                    switch id {
-                    case 1:
-                        monitor.onHotkeyTriggered?()
-                    case 2:
-                        monitor.onAreaScreenshotHotkey?()
-                    case 3:
-                        monitor.onFullScreenshotHotkey?()
-                    default:
-                        break
-                    }
+                    monitor.onHotkeyTriggered?()
                 }
                 return noErr
             },
@@ -328,36 +314,12 @@ public final class GlobalInteractionMonitor {
             0,
             &hotKeyRef
         )
-        RegisterEventHotKey(
-            UInt32(kVK_ANSI_S),
-            UInt32(cmdKey | shiftKey),
-            EventHotKeyID(signature: signature, id: 2),
-            GetApplicationEventTarget(),
-            0,
-            &areaShotHotKeyRef
-        )
-        RegisterEventHotKey(
-            UInt32(kVK_ANSI_F),
-            UInt32(cmdKey | shiftKey),
-            EventHotKeyID(signature: signature, id: 3),
-            GetApplicationEventTarget(),
-            0,
-            &fullShotHotKeyRef
-        )
     }
 
     private func unregisterGlobalHotkey() {
         if let ref = hotKeyRef {
             UnregisterEventHotKey(ref)
             hotKeyRef = nil
-        }
-        if let ref = areaShotHotKeyRef {
-            UnregisterEventHotKey(ref)
-            areaShotHotKeyRef = nil
-        }
-        if let ref = fullShotHotKeyRef {
-            UnregisterEventHotKey(ref)
-            fullShotHotKeyRef = nil
         }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)

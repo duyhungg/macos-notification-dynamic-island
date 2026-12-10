@@ -29,32 +29,6 @@ public struct FileShelfWidget: View {
                 Spacer()
 
                 HStack(spacing: 6) {
-                    Button {
-                        coordinator.captureScreenshot(.area)
-                    } label: {
-                        Label("Area", systemImage: "viewfinder")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Capture screen area & auto-copy (⌘⇧S)")
-
-                    Button {
-                        coordinator.captureScreenshot(.fullScreen)
-                    } label: {
-                        Label("Full", systemImage: "macwindow")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.9))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.11), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Capture full screen & auto-copy (⌘⇧F)")
-
                     if !coordinator.shelfItems.isEmpty {
                         Button {
                             coordinator.shelfService.shareViaAirDrop(coordinator.shelfItems.map(\.url))
