@@ -30,6 +30,8 @@ public final class VietnameseIMEService {
     private nonisolated(unsafe) var vietnameseActiveFlag: Bool = true
     private nonisolated(unsafe) var fixAutocompleteFlag: Bool = true
     private nonisolated(unsafe) var frontmostBundleID: String = ""
+    private nonisolated(unsafe) var swallowedKeyCodes: Set<CGKeyCode> = []
+    private nonisolated(unsafe) var lastReplacementTimestampNs: UInt64 = 0
 
     private nonisolated(unsafe) var eventTap: CFMachPort?
     private nonisolated(unsafe) var tapRunLoop: CFRunLoop?
@@ -45,6 +47,10 @@ public final class VietnameseIMEService {
 
     private nonisolated static let syntheticEventTag: Int64 = 0x4E53_5458 // 'NSTX'
     private nonisolated static let backspaceKeyCode: CGKeyCode = 51       // kVK_Delete
+    /// Valid 7-bit printable macOS keycode (`kVK_ISO_Section = 10`) absent on ANSI keyboards:
+    /// prevents collisions with `kVK_ANSI_A` (`0`) and macOS Press-and-Hold during fast rollover typing.
+    private nonisolated static let unicodeCarrierKeyCode: CGKeyCode = 10
+    private nonisolated(unsafe) static let syntheticSource: CGEventSource? = CGEventSource(stateID: .privateState)
 
     private nonisolated static let browserAndSpotlightBundles: Set<String> = [
         "com.google.Chrome",
@@ -247,6 +253,7 @@ public final class VietnameseIMEService {
 
         let mask: CGEventMask =
             (1 << CGEventType.keyDown.rawValue) |
+            (1 << CGEventType.keyUp.rawValue) |
             (1 << CGEventType.flagsChanged.rawValue) |
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue) |
@@ -415,6 +422,7 @@ public final class VietnameseIMEService {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             service.lock.lock()
             service.engine.reset()
+            service.swallowedKeyCodes.removeAll()
             let tap = service.eventTap
             service.lock.unlock()
             if let tap {
@@ -426,6 +434,15 @@ public final class VietnameseIMEService {
         // Never intercept synthetic events posted by our own IME
         if event.getIntegerValueField(.eventSourceUserData) == VietnameseIMEService.syntheticEventTag {
             return Unmanaged.passUnretained(event)
+        }
+
+        // Swallow matching keyUp for any physical keyDown that our IME replaced/consumed
+        if type == .keyUp {
+            let upKeyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            service.lock.lock()
+            let wasSwallowed = service.swallowedKeyCodes.remove(upKeyCode) != nil
+            service.lock.unlock()
+            return wasSwallowed ? nil : Unmanaged.passUnretained(event)
         }
 
         // Mouse clicks reposition the text cursor -> reset active word buffer
@@ -468,6 +485,9 @@ public final class VietnameseIMEService {
             service.lock.lock()
             let enabled = service.tapEnabledFlag
             service.engine.reset()
+            if enabled {
+                service.swallowedKeyCodes.insert(keyCode)
+            }
             service.lock.unlock()
 
             if enabled {
@@ -519,12 +539,36 @@ public final class VietnameseIMEService {
             return Unmanaged.passUnretained(event)
         }
 
+        let nowNs = DispatchTime.now().uptimeNanoseconds
         service.lock.lock()
         let action = service.engine.processKey(typedChar)
+        let recentSyntheticBurst = (nowNs &- service.lastReplacementTimestampNs) < 140_000_000 // 140ms rollover window
+        switch action {
+        case .passThrough:
+            if recentSyntheticBurst {
+                service.swallowedKeyCodes.insert(keyCode)
+                service.lastReplacementTimestampNs = nowNs
+            }
+        case .replace:
+            service.swallowedKeyCodes.insert(keyCode)
+            service.lastReplacementTimestampNs = nowNs
+        }
         service.lock.unlock()
 
         switch action {
         case .passThrough:
+            // During fast rollover typing right after a Telex transform (e.g. 'w' -> 'ư', then 'a' 15ms later),
+            // route 'a' through the exact same synthetic event source & pipe so HID and IME events never race!
+            if recentSyntheticBurst {
+                VietnameseIMEService.postReplacement(
+                    proxy: proxy,
+                    backspaces: 0,
+                    replacement: String(typedChar),
+                    bundleID: bundleID,
+                    fixAutocomplete: false
+                )
+                return nil
+            }
             return Unmanaged.passUnretained(event)
 
         case .replace(let backspaces, let replacement):
@@ -539,7 +583,7 @@ public final class VietnameseIMEService {
         }
     }
 
-    // MARK: - Synthetic Key Synthesis (with Browser Autocomplete & Electron Pacing Fixes)
+    // MARK: - Atomic Synthetic Key Synthesis (Rollover & Electron Safe)
 
     private nonisolated static func postReplacement(
         proxy: CGEventTapProxy,
@@ -548,7 +592,7 @@ public final class VietnameseIMEService {
         bundleID: String,
         fixAutocomplete: Bool
     ) {
-        guard let src = CGEventSource(stateID: .privateState) else { return }
+        guard let src = syntheticSource ?? CGEventSource(stateID: .privateState) else { return }
 
         let needsAutocompleteFix = fixAutocomplete && backspaces > 0 && browserAndSpotlightBundles.contains(bundleID)
 
@@ -556,12 +600,10 @@ public final class VietnameseIMEService {
 
         // OpenKey macOS U+202F trick: neutralizes highlighted inline autocomplete in Chrome/Edge/Safari/Spotlight
         if needsAutocompleteFix {
-            postSingleUnicodeChar(0x202F, source: src, proxy: proxy)
+            postUnicodeChunk([0x202F], source: src, proxy: proxy)
             totalBackspaces += 1
         }
 
-        // Post all Backspaces and single-char Unicode replacements atomically in one zero-sleep burst
-        // so fast typing (100+ WPM) can never interleave the next physical keystroke in between.
         if totalBackspaces > 0 {
             for _ in 0..<totalBackspaces {
                 postKeyCode(backspaceKeyCode, source: src, proxy: proxy)
@@ -569,8 +611,15 @@ public final class VietnameseIMEService {
         }
 
         if !replacement.isEmpty {
-            for unit in replacement.utf16 {
-                postSingleUnicodeChar(unit, source: src, proxy: proxy)
+            // Deliver up to 16 UTF-16 code units atomically in a single CGEvent so multi-char
+            // replacements like "ửa" or "ào" commit via one atomic insertText:/ImeCommitText call.
+            let utf16 = Array(replacement.utf16)
+            let chunkSize = 16
+            var offset = 0
+            while offset < utf16.count {
+                let end = min(offset + chunkSize, utf16.count)
+                postUnicodeChunk(Array(utf16[offset..<end]), source: src, proxy: proxy)
+                offset = end
             }
         }
     }
@@ -586,31 +635,34 @@ public final class VietnameseIMEService {
         }
         down.flags = []
         up.flags = []
+        down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
         down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
         up.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
         down.tapPostEvent(proxy)
         up.tapPostEvent(proxy)
     }
 
-    /// Posts a single UTF-16 code unit with `virtualKey: 0` (the standard macOS keycode required for
-    /// `CGEventKeyboardSetUnicodeString` so WindowServer never drops the event).
-    private nonisolated static func postSingleUnicodeChar(
-        _ codeUnit: UniChar,
+    private nonisolated static func postUnicodeChunk(
+        _ utf16: [UniChar],
         source: CGEventSource,
         proxy: CGEventTapProxy
     ) {
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
+        guard !utf16.isEmpty,
+              let down = CGEvent(keyboardEventSource: source, virtualKey: unicodeCarrierKeyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: unicodeCarrierKeyCode, keyDown: false) else {
             return
         }
         down.flags = []
         up.flags = []
+        down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
+        up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
         down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
         up.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
 
-        var ch = codeUnit
-        down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)
-        up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &ch)
+        var buffer = utf16
+        down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
+        up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: &buffer)
 
         down.tapPostEvent(proxy)
         up.tapPostEvent(proxy)
