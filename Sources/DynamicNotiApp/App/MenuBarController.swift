@@ -12,7 +12,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     public init(coordinator: IslandCoordinator, onOpenSettings: @escaping () -> Void) {
         self.coordinator = coordinator
         self.openSettingsAction = onOpenSettings
-        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
         if let button = statusItem.button {
@@ -22,11 +22,26 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
             )
             image?.isTemplate = true
             button.image = image
+            button.imagePosition = .imageLeading
             button.toolTip = "Notch Space — Dynamic Island for macOS"
         }
 
+        updateStatusBadge()
         menu.delegate = self
         statusItem.menu = menu
+    }
+
+    public func updateStatusBadge() {
+        guard let button = statusItem.button else { return }
+        if coordinator.preferences.enableBuiltInTelex {
+            let label = coordinator.isVietnameseInput ? " VN" : " EN"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
+            ]
+            button.attributedTitle = NSAttributedString(string: label, attributes: attrs)
+        } else {
+            button.title = ""
+        }
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -52,6 +67,20 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         )
         enabledItem.target = self
         menu.addItem(enabledItem)
+
+        if coordinator.preferences.enableBuiltInTelex {
+            let telexLabel = coordinator.isVietnameseInput
+                ? "Vietnamese Telex: VN (⌃Space)"
+                : "Vietnamese Telex: EN (⌃Space)"
+            let telexItem = NSMenuItem(
+                title: telexLabel,
+                action: #selector(toggleTelex),
+                keyEquivalent: ""
+            )
+            telexItem.state = coordinator.isVietnameseInput ? .on : .off
+            telexItem.target = self
+            menu.addItem(telexItem)
+        }
 
         let areaShotItem = NSMenuItem(
             title: "Capture Area → Copy (⌘⇧S)",
@@ -106,6 +135,10 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleEnabled() {
         coordinator.toggleEnabled()
+    }
+
+    @objc private func toggleTelex() {
+        coordinator.toggleVietnameseTelex()
     }
 
     @objc private func captureArea() {

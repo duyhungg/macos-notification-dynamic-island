@@ -37,6 +37,10 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
         }
         self.menuBarController = menuBarController
 
+        coordinator.onInputModeDisplayChanged = { [weak menuBarController] in
+            menuBarController?.updateStatusBadge()
+        }
+
         coordinator.startServices()
         windowController.show()
 

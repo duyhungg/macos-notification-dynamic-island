@@ -105,6 +105,16 @@ public struct SettingsView: View {
                         .padding(.vertical, 3)
                         .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
                 }
+
+                HStack {
+                    Text("Vietnamese Telex Switch (VN ↔ EN)")
+                    Spacer()
+                    Text("⌃ Space")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.secondary.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                }
             }
         }
         .formStyle(.grouped)
@@ -112,6 +122,44 @@ public struct SettingsView: View {
 
     private var modulesTab: some View {
         Form {
+            Section("Vietnamese Telex Input (Bộ gõ Tiếng Việt)") {
+                Toggle("Enable Built-in Vietnamese Telex (⌃Space)", isOn: $coordinator.preferences.enableBuiltInTelex)
+
+                if coordinator.preferences.enableBuiltInTelex {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(
+                                MediaKeyDispatcher.hasAccessibilityAccess
+                                    ? "Status: Active (\(coordinator.isVietnameseInput ? "VN · Telex" : "EN · English"))"
+                                    : "Accessibility Permission Required"
+                            )
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(MediaKeyDispatcher.hasAccessibilityAccess ? Color.green : Color.orange)
+
+                            Text("Press ⌃Space anytime to switch VN ↔ EN without underlined text bugs.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if MediaKeyDispatcher.hasAccessibilityAccess {
+                            Button(coordinator.isVietnameseInput ? "Switch to EN" : "Switch to VN") {
+                                coordinator.toggleVietnameseTelex()
+                            }
+                        } else {
+                            Button("Grant Access") {
+                                _ = MediaKeyDispatcher.requestAccessibilityAccess()
+                                openPrivacy("Privacy_Accessibility")
+                            }
+                        }
+                    }
+
+                    Toggle("Smart Per-App Language (Terminal/Xcode → EN)", isOn: $coordinator.preferences.telexSmartPerApp)
+                    Toggle("Auto-Restore English Words (word, browser, push…)", isOn: $coordinator.preferences.telexAutoRestoreEnglish)
+                    Toggle("Modern Tone Placement (hoà, tuý)", isOn: $coordinator.preferences.telexModernTone)
+                    Toggle("Fix Browser & Spotlight Autocomplete", isOn: $coordinator.preferences.telexFixBrowserAutocomplete)
+                }
+            }
+
             Section("System Live Events & HUDs") {
                 Toggle("Volume, Brightness, Battery & Bluetooth HUDs", isOn: $coordinator.preferences.enableSystemHUD)
                 Toggle("Caps Lock & Input Source (VN ↔ EN) HUD", isOn: $coordinator.preferences.enableKeyboardHUD)

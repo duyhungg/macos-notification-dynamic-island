@@ -65,6 +65,7 @@ public final class IslandCoordinator {
     public let audioService = AudioVolumeService()
     public let brightnessService = DisplayBrightnessService()
     public let keyboardService = KeyboardIndicatorService()
+    public let vietnameseIMEService = VietnameseIMEService()
     public let keepAwakeService = KeepAwakeService()
     public let systemMonitorService = SystemMonitorService()
     public let fanControlService = FanControlService()
@@ -88,6 +89,7 @@ public final class IslandCoordinator {
     public var onPanelVisibilityChanged: ((Bool) -> Void)?
     public var onPhaseChanged: ((IslandPhase) -> Void)?
     public var onOpenSettingsRequested: (() -> Void)?
+    public var onInputModeDisplayChanged: (() -> Void)?
 
     private let preferencesRepo = PreferencesRepository()
     private var lastOverheatAlertAt: Date?
@@ -157,6 +159,12 @@ public final class IslandCoordinator {
         isCapsLockOn = keyboardService.isCapsLockOn
         currentInputShortCode = keyboardService.currentInputShortCode
         isVietnameseInput = keyboardService.isVietnameseInput
+        vietnameseIMEService.configure(from: preferences)
+        if preferences.enableBuiltInTelex {
+            isVietnameseInput = vietnameseIMEService.isVietnameseMode
+            currentInputShortCode = isVietnameseInput ? "TELEX" : "EN"
+        }
+        onInputModeDisplayChanged?()
         fanControlService.start()
     }
 
@@ -168,6 +176,7 @@ public final class IslandCoordinator {
         audioService.stop()
         brightnessService.stop()
         keyboardService.stop()
+        vietnameseIMEService.stop()
         batteryService.stop()
         bluetoothService.stop()
         fullscreenMonitor.stop()
@@ -304,6 +313,10 @@ public final class IslandCoordinator {
         quickScreenshotService.capture(mode) { [weak self] in
             self?.collapse()
         }
+    }
+
+    public func toggleVietnameseTelex() {
+        vietnameseIMEService.toggleLanguageMode(manual: true)
     }
 
     public func triggerTestHUD() {
@@ -540,11 +553,28 @@ public final class IslandCoordinator {
         }
 
         keyboardService.onInputSourceChanged = { [weak self] name, shortCode, isVN in
-            guard let self else { return }
+            guard let self, !self.preferences.enableBuiltInTelex else { return }
             self.currentInputShortCode = shortCode
             self.isVietnameseInput = isVN
             if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
                 self.presentHUD(.inputSource(name: name, shortCode: shortCode, isVietnamese: isVN))
+            }
+        }
+
+        vietnameseIMEService.onModeChanged = { [weak self] isVN, manual in
+            guard let self else { return }
+            self.isVietnameseInput = isVN
+            self.currentInputShortCode = isVN ? "TELEX" : "EN"
+            self.onInputModeDisplayChanged?()
+            if manual && self.preferences.telexVietnameseActive != isVN {
+                self.preferences.telexVietnameseActive = isVN
+            }
+            if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
+                self.presentHUD(.inputSource(
+                    name: isVN ? "Notch Space Telex" : "English (ABC)",
+                    shortCode: isVN ? "TELEX" : "EN",
+                    isVietnamese: isVN
+                ))
             }
         }
 
@@ -840,6 +870,21 @@ public final class IslandCoordinator {
         }
         if preferences.launchAtLogin != old.launchAtLogin {
             configureLaunchAtLogin(enabled: preferences.launchAtLogin)
+        }
+        if preferences.enableBuiltInTelex != old.enableBuiltInTelex
+            || preferences.telexModernTone != old.telexModernTone
+            || preferences.telexAutoRestoreEnglish != old.telexAutoRestoreEnglish
+            || preferences.telexSmartPerApp != old.telexSmartPerApp
+            || preferences.telexFixBrowserAutocomplete != old.telexFixBrowserAutocomplete {
+            vietnameseIMEService.configure(from: preferences)
+            if preferences.enableBuiltInTelex {
+                isVietnameseInput = vietnameseIMEService.isVietnameseMode
+                currentInputShortCode = isVietnameseInput ? "TELEX" : "EN"
+            } else {
+                isVietnameseInput = keyboardService.isVietnameseInput
+                currentInputShortCode = keyboardService.currentInputShortCode
+            }
+            onInputModeDisplayChanged?()
         }
     }
 

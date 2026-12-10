@@ -124,7 +124,10 @@ public struct ExpandedDeckView: View {
                 .frame(width: coordinator.geometry.notchDeadZoneWidth)
 
             // Right flank (strictly to the right of the physical notch)
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
+                if coordinator.preferences.enableBuiltInTelex {
+                    telexModeButton
+                }
                 screenshotMenuButton
                 settingsButton
                 collapseButton
@@ -235,6 +238,22 @@ public struct ExpandedDeckView: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(Color.white.opacity(0.08), in: Capsule())
+    }
+
+    private var telexModeButton: some View {
+        let isVN = coordinator.isVietnameseInput
+        return Button {
+            coordinator.toggleVietnameseTelex()
+        } label: {
+            Text(isVN ? "VN" : "EN")
+                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                .foregroundStyle(isVN ? Color.black : Color.white.opacity(0.75))
+                .padding(.horizontal, 6.5)
+                .frame(height: 20)
+                .background(isVN ? Color.green : Color.white.opacity(0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Toggle Vietnamese Telex / English (⌃Space)")
     }
 
     private var screenshotMenuButton: some View {

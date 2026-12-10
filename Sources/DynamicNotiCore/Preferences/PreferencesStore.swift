@@ -26,6 +26,12 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var enableOverheatAlert: Bool
     public var linkFocusWithTimer: Bool
     public var launchAtLogin: Bool
+    public var enableBuiltInTelex: Bool
+    public var telexVietnameseActive: Bool
+    public var telexModernTone: Bool
+    public var telexAutoRestoreEnglish: Bool
+    public var telexSmartPerApp: Bool
+    public var telexFixBrowserAutocomplete: Bool
 
     public init(
         isEnabled: Bool = true,
@@ -52,7 +58,13 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         pinThermalOnNotch: Bool = false,
         enableOverheatAlert: Bool = true,
         linkFocusWithTimer: Bool = false,
-        launchAtLogin: Bool = false
+        launchAtLogin: Bool = false,
+        enableBuiltInTelex: Bool = true,
+        telexVietnameseActive: Bool = true,
+        telexModernTone: Bool = true,
+        telexAutoRestoreEnglish: Bool = true,
+        telexSmartPerApp: Bool = true,
+        telexFixBrowserAutocomplete: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.appearanceMode = appearanceMode
@@ -79,6 +91,12 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.enableOverheatAlert = enableOverheatAlert
         self.linkFocusWithTimer = linkFocusWithTimer
         self.launchAtLogin = launchAtLogin
+        self.enableBuiltInTelex = enableBuiltInTelex
+        self.telexVietnameseActive = telexVietnameseActive
+        self.telexModernTone = telexModernTone
+        self.telexAutoRestoreEnglish = telexAutoRestoreEnglish
+        self.telexSmartPerApp = telexSmartPerApp
+        self.telexFixBrowserAutocomplete = telexFixBrowserAutocomplete
     }
 
     // Backward-compatible decoding when loading preferences saved by v1.0
@@ -109,6 +127,12 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         enableOverheatAlert = try c.decodeIfPresent(Bool.self, forKey: .enableOverheatAlert) ?? true
         linkFocusWithTimer = try c.decodeIfPresent(Bool.self, forKey: .linkFocusWithTimer) ?? false
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        enableBuiltInTelex = try c.decodeIfPresent(Bool.self, forKey: .enableBuiltInTelex) ?? true
+        telexVietnameseActive = try c.decodeIfPresent(Bool.self, forKey: .telexVietnameseActive) ?? true
+        telexModernTone = try c.decodeIfPresent(Bool.self, forKey: .telexModernTone) ?? true
+        telexAutoRestoreEnglish = try c.decodeIfPresent(Bool.self, forKey: .telexAutoRestoreEnglish) ?? true
+        telexSmartPerApp = try c.decodeIfPresent(Bool.self, forKey: .telexSmartPerApp) ?? true
+        telexFixBrowserAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .telexFixBrowserAutocomplete) ?? true
     }
 
     public var enabledTabs: [IslandTab] {
