@@ -7,6 +7,8 @@ public enum FanControlConstants {
     public static let socketPath = "/var/run/com.duyhung.dynamicnoti.fanhelper.sock"
     public static let watchdogTimeoutSeconds: TimeInterval = 15.0
     public static let emergencyOverheatTempC: Double = 95.0
+    /// Bump whenever the helper changes: updating the app does not replace the installed root daemon.
+    public static let helperVersion = 2
 }
 
 public enum FanControlMode: Sendable, Equatable, Codable {
@@ -83,17 +85,21 @@ public struct FanControlResponse: Sendable, Equatable, Codable {
     public var message: String?
     public var activeMode: FanControlMode?
     public var thermalFailsafeActive: Bool
+    /// Absent in replies from helpers older than version 2.
+    public var helperVersion: Int?
 
     public init(
         ok: Bool,
         message: String? = nil,
         activeMode: FanControlMode? = nil,
-        thermalFailsafeActive: Bool = false
+        thermalFailsafeActive: Bool = false,
+        helperVersion: Int? = nil
     ) {
         self.ok = ok
         self.message = message
         self.activeMode = activeMode
         self.thermalFailsafeActive = thermalFailsafeActive
+        self.helperVersion = helperVersion
     }
 }
 

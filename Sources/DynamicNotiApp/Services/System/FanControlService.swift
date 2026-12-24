@@ -14,6 +14,9 @@ public final class FanControlService {
     public private(set) var thermalFailsafeActive: Bool = false
     public private(set) var statusMessage: String?
     public private(set) var isBusy: Bool = false
+    /// False on fanless Macs (MacBook Air).
+    public private(set) var hasFans: Bool = true
+    private var helperVersion: Int?
 
     private var heartbeatTask: Task<Void, Never>?
 
@@ -21,6 +24,19 @@ public final class FanControlService {
 
     public func start() {
         checkHelperStatus()
+        Task.detached(priority: .utility) {
+            let count = ThermalAndFanReader().readFanCount()
+            await MainActor.run { [weak self] in
+                guard let self, count == 0 else { return }
+                self.hasFans = false
+                self.onStateChanged?()
+            }
+        }
+    }
+
+    /// Updating the app leaves the previously installed root helper in place until the user clicks Update.
+    private var isHelperOutdated: Bool {
+        isHelperInstalled && (helperVersion ?? 1) < FanControlConstants.helperVersion
     }
 
     public func stop() {
@@ -42,6 +58,10 @@ public final class FanControlService {
                     self.isHelperInstalled = true
                     self.activeMode = response.activeMode ?? .auto
                     self.thermalFailsafeActive = response.thermalFailsafeActive
+                    self.helperVersion = response.helperVersion
+                    if self.isHelperOutdated {
+                        self.statusMessage = "Fan Helper is outdated. Click Update to install the current version."
+                    }
                     self.syncHeartbeatLoop()
                 } else {
                     self.isHelperInstalled = false
@@ -78,7 +98,8 @@ public final class FanControlService {
         onStateChanged?()
 
         Task.detached(priority: .userInitiated) {
-            let response = Self.sendCommandSync(cmd)
+            // Unlocking fans on M3/M4 can take several seconds
+            let response = Self.sendCommandSync(cmd, timeoutSeconds: 20)
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isBusy = false
@@ -88,7 +109,13 @@ public final class FanControlService {
                         self.thermalFailsafeActive = response.thermalFailsafeActive
                         self.statusMessage = response.message
                     } else {
+                        self.activeMode = response.activeMode ?? .auto
                         self.statusMessage = response.message ?? "Fan command failed"
+                    }
+                    if self.isHelperOutdated {
+                        self.statusMessage = [self.statusMessage, "Helper is outdated, click Update."]
+                            .compactMap { $0 }
+                            .joined(separator: " • ")
                     }
                 } else {
                     self.isHelperInstalled = false
@@ -115,18 +142,22 @@ public final class FanControlService {
 
         Task.detached(priority: .userInitiated) {
             let result = Self.runPrivilegedInstall(helperSourcePath: sourcePath)
-            if result.ok {
+            var ping: FanControlResponse?
+            // The first launch of a new helper can be slow while macOS scans it
+            for _ in 0..<(result.ok ? 12 : 1) where ping == nil {
                 try? await Task.sleep(nanoseconds: 500_000_000)
+                ping = Self.sendCommandSync(FanControlCommand(action: .ping))
             }
-            let ping = Self.sendCommandSync(FanControlCommand(action: .ping))
+            let reply = ping
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isBusy = false
-                if let ping, ping.ok {
+                if let reply, reply.ok {
                     self.isHelperInstalled = true
-                    self.activeMode = ping.activeMode ?? .auto
-                    self.thermalFailsafeActive = ping.thermalFailsafeActive
-                    self.statusMessage = "Fan Helper installed and active."
+                    self.helperVersion = reply.helperVersion
+                    self.activeMode = reply.activeMode ?? .auto
+                    self.thermalFailsafeActive = reply.thermalFailsafeActive
+                    self.statusMessage = result.ok ? "Fan Helper installed and active." : result.error
                 } else {
                     self.isHelperInstalled = false
                     self.statusMessage = result.error ?? "Installation cancelled or helper failed to start."
@@ -198,12 +229,15 @@ public final class FanControlService {
 
     // MARK: - Unix Domain Socket IPC
 
-    private nonisolated static func sendCommandSync(_ command: FanControlCommand) -> FanControlResponse? {
+    private nonisolated static func sendCommandSync(
+        _ command: FanControlCommand,
+        timeoutSeconds: Int = 5
+    ) -> FanControlResponse? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
 
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        var timeout = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
         _ = withUnsafePointer(to: &timeout) { ptr in
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
         }
@@ -289,18 +323,28 @@ public final class FanControlService {
         """
 
         let escapedSrc = shellEscape(helperSourcePath)
+        // - Remove the old binary first: overwriting a signed executable in place makes macOS kill it on launch.
+        // - `cp` carries over the download quarantine flag, which can keep launchd from starting the helper.
+        // - `bootout` finishes asynchronously, so `bootstrap` may need a few attempts.
         let shellScript = """
-        mkdir -p /Library/PrivilegedHelperTools && \
-        cp -f \(escapedSrc) \(shellEscape(dst)) && \
-        chown root:wheel \(shellEscape(dst)) && \
-        chmod 755 \(shellEscape(dst)) && \
+        set -e
+        mkdir -p /Library/PrivilegedHelperTools
+        launchctl bootout system/\(label) 2>/dev/null || true
+        rm -f \(shellEscape(dst))
+        cp \(escapedSrc) \(shellEscape(dst))
+        xattr -d com.apple.quarantine \(shellEscape(dst)) 2>/dev/null || true
+        chown root:wheel \(shellEscape(dst))
+        chmod 755 \(shellEscape(dst))
         cat <<'EOF' > \(shellEscape(plist))
         \(plistXML)
         EOF
-        chown root:wheel \(shellEscape(plist)) && \
-        chmod 644 \(shellEscape(plist)) && \
-        launchctl bootout system/\(label) 2>/dev/null || true; \
-        launchctl bootstrap system \(shellEscape(plist))
+        chown root:wheel \(shellEscape(plist))
+        chmod 644 \(shellEscape(plist))
+        for attempt in 1 2 3 4 5; do
+            if launchctl bootstrap system \(shellEscape(plist)); then exit 0; fi
+            sleep 1
+        done
+        exit 1
         """
 
         return runAppleScriptAdmin(shellScript)

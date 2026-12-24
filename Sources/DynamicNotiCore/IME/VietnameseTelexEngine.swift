@@ -16,6 +16,7 @@ public enum TelexKeyAction: Sendable, Equatable {
 /// - Dynamic tone repositioning as the syllable grows (`hoà` + `n` → `hoàn`, `tuý` + `e` + `e` + `t` → `tuyết`)
 /// - Modern (`hoà, khoẻ, tuý`) & Traditional (`hòa, khỏe, túy`) tone placement support
 /// - Double-tap undo (`ss → s`, `ww → w`, `dd → d`, `aa → a`, `[[ → [`, `]] → ]`)
+/// - Informal chat spelling: stretched endings (`hừmmm`, `điiii`, `quáaaa`) and `z`/`dz` onsets (`zậy`, `dzô`)
 /// - Vietnamese Syllable Validator that automatically restores English words (`word`, `browser`, `push`, `swift`, `class`, `update`…)
 public struct VietnameseTelexEngine: Sendable {
     public enum Tone: Int, Sendable, Equatable, CaseIterable {
@@ -58,6 +59,8 @@ public struct VietnameseTelexEngine: Sendable {
     private var tone: Tone = .none
     private var escapedToRaw: Bool = false
     private var lastTransform: LastTransform = .none
+    /// Number of trailing slots that merely repeat the final letter of an already accented syllable (`hừm` + `mm` → 2).
+    private var stretchCount: Int = 0
     public private(set) var displayedText: String = ""
 
     public init(modernTonePlacement: Bool = true, autoRestoreEnglish: Bool = true) {
@@ -76,6 +79,7 @@ public struct VietnameseTelexEngine: Sendable {
         tone = .none
         escapedToRaw = false
         lastTransform = .none
+        stretchCount = 0
         displayedText = ""
     }
 
@@ -122,9 +126,24 @@ public struct VietnameseTelexEngine: Sendable {
         let isUpper = ch.isUppercase
 
         var consumedAsTransform = false
+        let previousTone = tone
+        let previousStretch = stretchCount
+        var isAmbiguousStretch = false
+
+        // 0. Stretching an accented final vowel keeps its tone instead of undoing it: "quas" + "aaa" -> "quáaa"
+        if tone != .none, let lastIdx = slots.indices.last, slots[lastIdx].base == lower {
+            if case .circumflex(let idx, _) = lastTransform, idx == lastIdx {
+                slots[idx].modifier = .none
+                appendStretchedSlot(lower, isUpper: isUpper)
+                consumedAsTransform = true
+            } else if stretchCount > 0, Self.isVowelBase(lower) {
+                appendStretchedSlot(lower, isUpper: isUpper)
+                consumedAsTransform = true
+            }
+        }
 
         // 1. Double-tap Undo checks
-        if handleUndoIfApplicable(ch: ch, lower: lower, isUpper: isUpper) {
+        if !consumedAsTransform, handleUndoIfApplicable(ch: ch, lower: lower, isUpper: isUpper) {
             let newDisplayed = renderSlotsLiterally()
             rawKeys = Array(newDisplayed)
             displayedText = newDisplayed
@@ -174,14 +193,29 @@ public struct VietnameseTelexEngine: Sendable {
 
         // 6. Normal letter append if not consumed as a modifier/tone
         if !consumedAsTransform {
-            slots.append(LetterSlot(base: lower, isUppercase: isUpper, modifier: .none))
+            // Only stretch syllables that are already accented, so English doubles ("mutt" + "s") stay untouched.
+            if hasAccent, let last = slots.last, last.base == lower, last.modifier == .none {
+                appendStretchedSlot(lower, isUpper: isUpper)
+                isAmbiguousStretch = stretchCount == 1 && !isDeliberateStretch(of: lower)
+            } else {
+                stretchCount = 0
+                slots.append(LetterSlot(base: lower, isUppercase: isUpper, modifier: .none))
+            }
             // Re-check deferred 'u' + 'o' horn normalization when 'o' or coda completes 'ươ' (e.g. "thuowng" -> 'ư'+'o' -> "thương")
             normalizeCompoundHornIfNeeded()
             lastTransform = .none
         }
 
+        // A stretched tail ends the word: anything but more of the same letter (or a first tone mark) means
+        // it was never a stretch ("vision", "wanna", "rosette").
+        let brokeStretch = previousStretch > 0 && stretchCount <= previousStretch
+            && (previousTone != .none || tone == previousTone)
+
         let newDisplayed: String
-        if hasAnyTransformApplied && autoRestoreEnglish && !isValidVietnameseStructure() {
+        if isAmbiguousStretch && autoRestoreEnglish {
+            // Show the raw keys for now; one more repeat ("gifi" -> "gifii") confirms the stretch.
+            newDisplayed = String(rawKeys)
+        } else if hasAnyTransformApplied && autoRestoreEnglish && (brokeStretch || !isValidVietnameseStructure()) {
             escapedToRaw = true
             lastTransform = .none
             newDisplayed = String(rawKeys)
@@ -238,6 +272,7 @@ public struct VietnameseTelexEngine: Sendable {
         let isUpper = (ch == "{" || ch == "}")
         let base: Character = (ch == "[" || ch == "{") ? "u" : "o"
         rawKeys.append(ch)
+        stretchCount = 0
         slots.append(LetterSlot(base: base, isUppercase: isUpper, modifier: .horn))
         normalizeCompoundHornIfNeeded()
         lastTransform = .bracketVowel(rawBracket: ch)
@@ -309,6 +344,23 @@ public struct VietnameseTelexEngine: Sendable {
         }
     }
 
+    // MARK: - Stretched Endings
+
+    private mutating func appendStretchedSlot(_ base: Character, isUpper: Bool) {
+        slots.append(LetterSlot(base: base, isUppercase: isUpper, modifier: .none))
+        stretchCount += 1
+        lastTransform = .none
+    }
+
+    /// Whether a single repeated letter is already convincing, or could still be English ("guru", "retest", "watt").
+    private func isDeliberateStretch(of letter: Character) -> Bool {
+        let keys = rawKeys.map { Character($0.lowercased()) }
+        if keys.first == "w" { return false }
+        if keys.dropLast().last == letter { return true }
+        if keys.contains(where: { $0 == "w" || $0 == "[" || $0 == "]" || !$0.isASCII }) { return true }
+        return zip(keys, keys.dropFirst()).contains { $0 == $1 && "aeod".contains($0) }
+    }
+
     // MARK: - Telex Modifier Rules
 
     private var hasAnyVowelSlot: Bool {
@@ -353,6 +405,14 @@ public struct VietnameseTelexEngine: Sendable {
                 if slots[i1].modifier != .horn || slots[i2].modifier != .horn {
                     // Exception: open "thuo" + w = "thuở" ('u' stays 'u', 'o' becomes 'ơ') ONLY when onset is "th" and no coda;
                     // for general Telex ("muow", "tuow", "uow", "thuongw"), "ươ" is standard (and if coda follows, normalize handles it).
+                    let isOpenThuo = i2 == slots.count - 1
+                        && slots[0..<onsetLen].map(\.base) == ["t", "h"]
+                        && slots[i1].modifier == .none
+                        && slots[i2].modifier == .none
+                    if isOpenThuo {
+                        slots[i2].modifier = .horn
+                        return true
+                    }
                     slots[i1].modifier = .horn
                     slots[i2].modifier = .horn
                     return true
@@ -400,11 +460,17 @@ public struct VietnameseTelexEngine: Sendable {
 
     /// Handles typing `t-h-u-w-o-n-g` (where `w` was typed right after `u` making `ưo`, followed by `n`/`c`/`t`/`p`/`m`/`i`/`u`),
     /// upgrading `ưo` + coda/glide into `ươ` (`thương`, `nước`, `mười`, `hươu`).
+    /// Likewise upgrades open `uơ` (`thuở`) once a coda/glide follows (`thuowng` → `thương`).
     private mutating func normalizeCompoundHornIfNeeded() {
         let onsetLen = onsetLength(in: slots)
         guard onsetLen + 2 <= slots.count else { return }
 
         for i in onsetLen..<(slots.count - 1) {
+            if slots[i].base == "u", slots[i].modifier == .none,
+               slots[i + 1].base == "o", slots[i + 1].modifier == .horn,
+               (i + 2) < slots.count {
+                slots[i].modifier = .horn
+            }
             if slots[i].base == "u", slots[i].modifier == .horn,
                slots[i + 1].base == "o", slots[i + 1].modifier == .none {
                 // If followed by any coda or trailing 'i'/'u' ("ưon", "ưoc", "ưoi", "ưou"), 'ưo' in Vietnamese is ALWAYS 'ươ'!
@@ -443,6 +509,15 @@ public struct VietnameseTelexEngine: Sendable {
         return count
     }
 
+    private var hasAccent: Bool {
+        tone != .none || slots.contains { $0.modifier != .none }
+    }
+
+    /// The syllable without its stretched tail; this is what spelling and tone rules apply to.
+    private var coreSlots: [LetterSlot] {
+        Array(slots.dropLast(stretchCount))
+    }
+
     private var hasAnyTransformApplied: Bool {
         if tone != .none { return true }
         if rawKeys.contains(where: { $0 == "[" || $0 == "]" || $0 == "{" || $0 == "}" }) { return true }
@@ -450,6 +525,7 @@ public struct VietnameseTelexEngine: Sendable {
     }
 
     private func isValidVietnameseStructure() -> Bool {
+        let slots = coreSlots
         guard !slots.isEmpty else { return true }
 
         let onsetLen = onsetLength(in: slots)
@@ -486,7 +562,17 @@ public struct VietnameseTelexEngine: Sendable {
         }
 
         let codaStr = codaSlots.map { String($0.base) }.joined()
-        guard Self.validCodas.contains(codaStr) else {
+        // Central Highlands place names ("Đắk Lắk", "Krông Pắk") are the only syllables ending in 'k'.
+        // Kept to 'ă' after đ/l/p so English words ("task", "book", "hawk", "awk") are still restored.
+        let isHighlandsAk = codaStr == "k"
+            && vowelCount == 1
+            && slots[onsetLen].modifier == .breve
+            && Self.highlandsAkOnsets.contains(onsetStr)
+        guard isHighlandsAk || Self.validCodas.contains(codaStr) else {
+            return false
+        }
+
+        if onsetStr == "z", Self.englishZWords.contains(String(rawKeys).lowercased()) {
             return false
         }
 
@@ -547,6 +633,7 @@ public struct VietnameseTelexEngine: Sendable {
 
     private func computeToneSlotIndex() -> Int? {
         guard tone != .none else { return nil }
+        let slots = coreSlots
         let onsetLen = onsetLength(in: slots)
         guard onsetLen < slots.count else { return nil }
 
@@ -642,6 +729,11 @@ public struct VietnameseTelexEngine: Sendable {
 
         self.slots = newSlots
         self.tone = detectedTone
+        self.stretchCount = 0
+        if hasAccent, let last = newSlots.last, last.modifier == .none {
+            let run = newSlots.reversed().prefix { $0.base == last.base && $0.modifier == .none }.count
+            self.stretchCount = run - 1
+        }
         self.rawKeys = Array(text)
         self.escapedToRaw = false
         self.lastTransform = .none
@@ -668,12 +760,19 @@ public struct VietnameseTelexEngine: Sendable {
     private static let validOnsets: Set<String> = [
         "", "b", "c", "ch", "d", "đ", "g", "gh", "gi", "h",
         "k", "kh", "l", "m", "n", "ng", "ngh", "nh", "p", "ph",
-        "q", "qu", "r", "s", "t", "th", "tr", "v", "x"
+        "q", "qu", "r", "s", "t", "th", "tr", "v", "x",
+        // Informal chat spelling ("zậy", "zui", "dzô")
+        "z", "dz"
     ]
 
     private static let validCodas: Set<String> = [
         "", "c", "ch", "m", "n", "ng", "nh", "p", "t"
     ]
+
+    /// Everyday English words that would otherwise read as chat spelling with a 'z' onset.
+    private static let englishZWords: Set<String> = ["zoom", "zero", "zest", "zips"]
+
+    private static let highlandsAkOnsets: Set<String> = ["đ", "l", "p"]
 
     private static let impossibleVowelClusters: Set<String> = [
         "ưe", "ưê", "ơe", "ơê", "ơiư", "ưoư", "aa", "ee", "ii", "uu", "yy", "ăi", "ău", "ăy",

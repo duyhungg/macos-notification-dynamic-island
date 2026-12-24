@@ -18,11 +18,13 @@ public enum URLCommandParser {
         }
 
         let host = (components.host ?? "").lowercased()
+        // URLs come from untrusted callers: repeated keys must not trap, so the first occurrence wins.
         let query = Dictionary(
-            uniqueKeysWithValues: (components.queryItems ?? []).compactMap { item -> (String, String)? in
+            (components.queryItems ?? []).compactMap { item -> (String, String)? in
                 guard let value = item.value else { return nil }
                 return (item.name.lowercased(), value)
-            }
+            },
+            uniquingKeysWith: { first, _ in first }
         )
 
         switch host {

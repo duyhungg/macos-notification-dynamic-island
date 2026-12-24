@@ -140,7 +140,7 @@ public struct NowPlayingWidget: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Color.orange, in: Capsule())
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                 }
                 .frame(height: 16)
             } else {
@@ -165,7 +165,7 @@ public struct NowPlayingWidget: View {
 
                 Spacer()
 
-                HStack(spacing: 22) {
+                HStack(spacing: 14) {
                     controlButton(symbol: "backward.fill", size: 15) {
                         coordinator.mediaService.previousTrack()
                     }
@@ -195,7 +195,7 @@ public struct NowPlayingWidget: View {
                                     in: Capsule()
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(IslandButtonStyle())
                         .help("Toggle Live Synced Lyrics")
                     }
 
@@ -208,7 +208,7 @@ public struct NowPlayingWidget: View {
                             .frame(width: 28, height: 26)
                             .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help("Mute / Unmute")
                 }
             }
@@ -251,7 +251,7 @@ public struct NowPlayingWidget: View {
                                         )
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(IslandButtonStyle())
                                 .id(line.id)
                             }
                         }
@@ -334,12 +334,12 @@ public struct NowPlayingWidget: View {
                 Text("Nothing Playing")
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(Color.white)
-                Text("Play Apple Music, Spotify, or use universal controls below.")
+                Text("Play something in Music, Spotify or YouTube to control it here.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.white.opacity(0.58))
                     .lineLimit(2)
 
-                HStack(spacing: 14) {
+                HStack(spacing: 8) {
                     controlButton(symbol: "backward.fill", size: 14) {
                         coordinator.mediaService.previousTrack()
                     }
@@ -381,7 +381,8 @@ public struct NowPlayingWidget: View {
                 .frame(width: 28, height: 26)
                 .background(Color.white.opacity(0.08), in: Capsule())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(IslandButtonStyle())
         .menuIndicator(.hidden)
         .frame(width: 30)
         .help("Audio Output Device")
@@ -392,9 +393,8 @@ public struct NowPlayingWidget: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(Color.white)
-                .frame(width: 30, height: 28)
-                .contentShape(Rectangle())
+                .frame(width: 38, height: 32)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandButtonStyle())
     }
 }

@@ -9,7 +9,6 @@ public final class DownloadsWatcherService {
     public var onActiveDownloadChanged: (((fileName: String, bytesDownloaded: UInt64)?) -> Void)?
     public var onDownloadCompleted: ((URL) -> Void)?
 
-    private var directoryDescriptor: Int32 = -1
     private var dispatchSource: (any DispatchSourceFileSystemObject)?
     private var downloadsDirURL: URL?
     private var knownCompletedNames: Set<String> = []
@@ -26,27 +25,14 @@ public final class DownloadsWatcherService {
         downloadsDirURL = dir
         knownCompletedNames = snapshotNonTempNames(in: dir)
 
-        let fd = open(dir.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        directoryDescriptor = fd
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .extend],
-            queue: DispatchQueue.global(qos: .utility)
-        )
-
-        source.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
+        dispatchSource = DirectoryEventSource.start(
+            watching: dir,
+            eventMask: [.write, .rename, .delete, .extend]
+        ) { [weak self] in
+            Task { @MainActor in
                 self?.scheduleInspect()
             }
         }
-        source.setCancelHandler {
-            close(fd)
-        }
-
-        dispatchSource = source
-        source.resume()
     }
 
     public func stop() {
@@ -54,13 +40,8 @@ public final class DownloadsWatcherService {
         debounceTask = nil
         activeTempTrackTask?.cancel()
         activeTempTrackTask = nil
-        if let source = dispatchSource {
-            source.cancel()
-            dispatchSource = nil
-        } else if directoryDescriptor >= 0 {
-            close(directoryDescriptor)
-        }
-        directoryDescriptor = -1
+        dispatchSource?.cancel()
+        dispatchSource = nil
         downloadsDirURL = nil
         onActiveDownloadChanged?(nil)
     }

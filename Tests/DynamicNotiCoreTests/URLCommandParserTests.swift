@@ -33,6 +33,12 @@ struct URLCommandParserTests {
         ))
     }
 
+    @Test("Repeated query keys keep the first value instead of crashing")
+    func toleratesDuplicateQueryKeys() throws {
+        let url = try #require(URL(string: "dynamicnoti://timer?minutes=5&label=First&Label=Second&minutes=9"))
+        #expect(URLCommandParser.parse(url) == .startTimer(seconds: 300, label: "First"))
+    }
+
     @Test("Parses timer, expand, dismiss, and rejects unknown schemes")
     func parsesControlCommands() throws {
         let timerURL = try #require(URL(string: "dynamicnoti://timer?minutes=15&label=Deep%20Work"))

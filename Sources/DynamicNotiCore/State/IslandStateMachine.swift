@@ -34,6 +34,8 @@ public enum IslandEvent: Sendable, Equatable {
     case clicked
     case hotkeyToggled
     case escapePressed
+    case clickedOutside
+    case lockToggled
     case selectTab(IslandTab)
     case dragEnteredTopZone
     case dragExitedTopZone
@@ -51,7 +53,10 @@ public struct IslandMachineState: Sendable, Equatable {
     public var hasActiveActivities: Bool
     public var isFullscreenHidden: Bool
     public var isEnabled: Bool
+    /// Set by interacting with the deck: it survives the pointer leaving, but not a click elsewhere.
     public var isPinnedOpen: Bool
+    /// Set by the pin button: only an explicit close (Esc, X, hotkey) collapses the deck.
+    public var isLockedOpen: Bool
 
     public init(
         phase: IslandPhase = .idle,
@@ -59,7 +64,8 @@ public struct IslandMachineState: Sendable, Equatable {
         hasActiveActivities: Bool = false,
         isFullscreenHidden: Bool = false,
         isEnabled: Bool = true,
-        isPinnedOpen: Bool = false
+        isPinnedOpen: Bool = false,
+        isLockedOpen: Bool = false
     ) {
         self.phase = phase
         self.selectedTab = selectedTab
@@ -67,6 +73,7 @@ public struct IslandMachineState: Sendable, Equatable {
         self.isFullscreenHidden = isFullscreenHidden
         self.isEnabled = isEnabled
         self.isPinnedOpen = isPinnedOpen
+        self.isLockedOpen = isLockedOpen
     }
 
     public var restingPhase: IslandPhase {
@@ -110,6 +117,8 @@ public enum IslandStateMachine {
             guard next.isEnabled, !next.isFullscreenHidden else { break }
             switch next.phase {
             case .idle, .compact, .transientHUD:
+                // A hover-opened deck always starts unpinned, even if a drag left a stale pin behind.
+                next.isPinnedOpen = false
                 next.phase = .expanded(next.selectedTab)
             case .expanded, .dragTarget, .hidden:
                 break
@@ -117,10 +126,10 @@ public enum IslandStateMachine {
 
         case .hoverExited:
             guard next.isEnabled else { break }
-            if case .expanded = next.phase, !next.isPinnedOpen {
+            if case .expanded = next.phase, !next.isPinnedOpen, !next.isLockedOpen {
                 next.phase = next.restingPhase
             } else if case .dragTarget = next.phase {
-                next.phase = next.restingPhase
+                next.phase = next.isLockedOpen ? .expanded(next.selectedTab) : next.restingPhase
             }
 
         case .clicked:
@@ -130,7 +139,8 @@ public enum IslandStateMachine {
                 next.isPinnedOpen = true
                 next.phase = .expanded(next.selectedTab)
             case .expanded:
-                break
+                // Interacting with a hover-opened deck pins it so it survives the pointer leaving.
+                next.isPinnedOpen = true
             case .dragTarget:
                 next.selectedTab = .shelf
                 next.isPinnedOpen = true
@@ -156,6 +166,18 @@ public enum IslandStateMachine {
                 next.phase = next.restingPhase
             }
 
+        case .clickedOutside:
+            if next.phase.isInteractive, !next.isLockedOpen {
+                next.isPinnedOpen = false
+                next.phase = next.restingPhase
+            }
+
+        case .lockToggled:
+            guard next.phase.isExpanded else { break }
+            next.isLockedOpen.toggle()
+            // Unlocking leaves the deck open under the pointer, as if it had just been clicked
+            next.isPinnedOpen = true
+
         case .selectTab(let tab):
             next.selectedTab = tab
             guard next.isEnabled else { break }
@@ -168,7 +190,7 @@ public enum IslandStateMachine {
 
         case .dragExitedTopZone:
             if case .dragTarget = next.phase {
-                next.phase = next.restingPhase
+                next.phase = next.isLockedOpen ? .expanded(next.selectedTab) : next.restingPhase
             }
 
         case .fileDropped:
@@ -191,6 +213,11 @@ public enum IslandStateMachine {
             if case .transientHUD = next.phase {
                 next.phase = next.restingPhase
             }
+        }
+
+        // A lock belongs to one open deck; a file drag passes through it and returns to the shelf
+        if !next.phase.isInteractive {
+            next.isLockedOpen = false
         }
 
         return next

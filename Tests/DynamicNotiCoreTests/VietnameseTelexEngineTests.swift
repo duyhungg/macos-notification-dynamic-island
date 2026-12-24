@@ -72,6 +72,46 @@ struct VietnameseTelexEngineTests {
         #expect(engine.processSequence(englishSample) == englishSample)
     }
 
+    @Test("Types Central Highlands names ending in k without breaking English -k words")
+    func highlandsPlaceNames() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("DDawks Lawks ") == "Đắk Lắk ")
+        #expect(engine.processSequence("ddawsk lawsk Pawks ") == "đắk lắk Pắk ")
+        let english = "task ask desk disk risk book look week seek work park mark dark hawk awk gawk "
+        #expect(engine.processSequence(english) == english)
+    }
+
+    @Test("Keeps plain u in open thuở but still forms ươ before a coda")
+    func openThuo() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("thuowr thuorw THUOWR ") == "thuở thuở THUỞ ")
+        #expect(engine.processSequence("thuowng thuowngf thuowcj thuwowngr ") == "thương thường thược thưởng ")
+        #expect(engine.processSequence("muowif tuowi huowu nuowcs ") == "mười tươi hươu nước ")
+        #expect(engine.processSequence("thuoww ") == "thuow ")
+    }
+
+    @Test("Supports stretched endings used in chat")
+    func stretchedEndings() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("huwfmmmmm uwfmmm huwmmmf ") == "hừmmmmm ừmmm hừmmm ")
+        #expect(engine.processSequence("ddiiiii trowfiiii ddaayyyy yeeuuuu gifiii ") == "điiiii trờiiii đâyyyy yêuuuu gìiii ")
+        #expect(engine.processSequence("khoongggg thichshhh ddisiii ddcccc ") == "khôngggg thíchhhh đíiii đcccc ")
+        #expect(engine.processSequence("quasaaa nhesee HUWFMMM ") == "quáaa nhée HỪMMM ")
+        // Backspacing inside the stretched tail keeps the syllable intact
+        #expect(engine.processSequence("huwfmmm\u{8}\u{8}mm ") == "hừmmm ")
+        // Continuing with another syllable still restores the raw word
+        let english = "wanna mutts butts funny matter mattress vision pursuit luxury pixie guru iris retest refeed watt "
+        #expect(engine.processSequence(english) == english)
+        #expect(engine.processSequence("huwmfmm chiujuuu xiuruu ") == "hừmmm chịuuuu xỉuuu ")
+    }
+
+    @Test("Supports informal z and dz onsets")
+    func informalOnsets() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("zaayj zaayjyyy zui zowis zeef zoo dzoo dzaayj Zaayj ") == "zậy zậyyyy zui zới zề zô dzô dzậy Zậy ")
+        #expect(engine.processSequence("zoom zooms zero zeros zest zips zone size pizza ") == "zoom zooms zero zeros zest zips zone size pizza ")
+    }
+
     @Test("Handles mid-word Backspace editing and minimal diff actions")
     func backspaceAndMinimalDiff() {
         var engine = VietnameseTelexEngine()

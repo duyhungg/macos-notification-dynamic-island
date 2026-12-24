@@ -47,21 +47,39 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
     public func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let header = NSMenuItem(title: "Notch Space 1.0", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: AppInfo.nameAndVersion, action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
         menu.addItem(.separator())
 
         let toggleExpand = NSMenuItem(
-            title: coordinator.phase.isExpanded ? "Collapse Island" : "Expand Island (⌥Space)",
+            title: coordinator.phase.isExpanded ? "Close Island (⌥Space)" : "Open Island (⌥Space)",
             action: #selector(toggleIslandExpanded),
             keyEquivalent: ""
         )
         toggleExpand.target = self
         menu.addItem(toggleExpand)
 
+        let tabsItem = NSMenuItem(title: "Open Tab", action: nil, keyEquivalent: "")
+        let tabsMenu = NSMenu()
+        for tab in coordinator.preferences.enabledTabs {
+            let item = NSMenuItem(title: tab.title, action: #selector(openTab(_:)), keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: nil)
+            item.representedObject = tab.rawValue
+            item.target = self
+            tabsMenu.addItem(item)
+        }
+        tabsItem.submenu = tabsMenu
+        tabsItem.isEnabled = coordinator.preferences.isEnabled
+        menu.addItem(tabsItem)
+
+        let awakeItem = NSMenuItem(title: "Keep Mac Awake", action: #selector(toggleKeepAwake), keyEquivalent: "")
+        awakeItem.state = coordinator.isKeepAwakeActive ? .on : .off
+        awakeItem.target = self
+        menu.addItem(awakeItem)
+
         let enabledItem = NSMenuItem(
-            title: coordinator.preferences.isEnabled ? "Disable Dynamic Island" : "Enable Dynamic Island",
+            title: coordinator.preferences.isEnabled ? "Hide Island" : "Show Island",
             action: #selector(toggleEnabled),
             keyEquivalent: ""
         )
@@ -115,6 +133,16 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleIslandExpanded() {
         coordinator.dispatch(.hotkeyToggled)
+    }
+
+    @objc private func openTab(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let tab = IslandTab(rawValue: raw) else { return }
+        coordinator.selectTab(tab)
+        coordinator.dispatch(.clicked)
+    }
+
+    @objc private func toggleKeepAwake() {
+        coordinator.keepAwakeService.toggleAwake()
     }
 
     @objc private func toggleEnabled() {

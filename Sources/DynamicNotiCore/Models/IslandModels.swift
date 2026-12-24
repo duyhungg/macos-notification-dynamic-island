@@ -47,7 +47,7 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
         case .media: return "Media"
         case .timer: return "Timer"
         case .shelf: return "Shelf"
-        case .clipboard: return "Clips"
+        case .clipboard: return "Clipboard"
         case .notes: return "Notes"
         case .calendar: return "Calendar"
         case .mirror: return "Mirror"

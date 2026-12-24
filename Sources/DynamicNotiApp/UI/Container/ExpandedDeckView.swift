@@ -128,6 +128,7 @@ public struct ExpandedDeckView: View {
                 if coordinator.preferences.enableBuiltInTelex {
                     telexModeButton
                 }
+                lockButton
                 settingsButton
                 collapseButton
             }
@@ -142,25 +143,24 @@ public struct ExpandedDeckView: View {
                 Button {
                     coordinator.selectTab(tab)
                 } label: {
-                    HStack(spacing: 3.5) {
+                    VStack(spacing: 3) {
                         Image(systemName: tab.symbolName)
-                            .font(.system(size: 9.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
+                            .frame(height: 15)
                         Text(tab.title)
                             .font(.system(size: 10, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(tab == activeTab ? Color.white : Color.white.opacity(0.55))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 5)
+                    .foregroundStyle(tab == activeTab ? Color.white : Color.white.opacity(0.62))
                     .frame(maxWidth: .infinity)
+                    .frame(height: 38)
                     .background(
-                        tab == activeTab
-                            ? Color.white.opacity(0.16)
-                            : Color.white.opacity(0.04),
-                        in: Capsule()
+                        tab == activeTab ? Color.white.opacity(0.18) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle(cornerRadius: 10))
+                .accessibilityAddTraits(tab == activeTab ? .isSelected : [])
             }
         }
     }
@@ -191,7 +191,9 @@ public struct ExpandedDeckView: View {
                             in: Capsule()
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
+                    .help(tab.title)
+                    .accessibilityLabel(tab.title)
                 }
             }
 
@@ -204,6 +206,10 @@ public struct ExpandedDeckView: View {
                 if coordinator.batteryService.hasBattery {
                     batteryChip
                 }
+                if coordinator.preferences.enableBuiltInTelex {
+                    telexModeButton
+                }
+                lockButton
                 settingsButton
                 collapseButton
             }
@@ -251,8 +257,24 @@ public struct ExpandedDeckView: View {
                 .frame(height: 20)
                 .background(isVN ? Color.green : Color.white.opacity(0.10), in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandButtonStyle())
         .help("Toggle Vietnamese Telex / English (⌃Space)")
+    }
+
+    private var lockButton: some View {
+        let isLocked = coordinator.machineState.isLockedOpen
+        return Button {
+            coordinator.dispatch(.lockToggled)
+        } label: {
+            Image(systemName: isLocked ? "pin.fill" : "pin")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isLocked ? Color.black : Color.white.opacity(0.7))
+                .frame(width: 24, height: 24)
+                .background(isLocked ? Color.yellow : Color.white.opacity(0.10), in: Circle())
+        }
+        .buttonStyle(IslandButtonStyle())
+        .help(isLocked ? "Unpin: close when you click elsewhere" : "Pin: keep open while you use other apps")
+        .accessibilityLabel(isLocked ? "Unpin" : "Keep open")
     }
 
     private var settingsButton: some View {
@@ -265,8 +287,9 @@ public struct ExpandedDeckView: View {
                 .frame(width: 24, height: 24)
                 .background(Color.white.opacity(0.10), in: Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandButtonStyle())
         .help("Settings")
+        .accessibilityLabel("Settings")
     }
 
     private var collapseButton: some View {
@@ -279,8 +302,9 @@ public struct ExpandedDeckView: View {
                 .frame(width: 24, height: 24)
                 .background(Color.white.opacity(0.10), in: Circle())
         }
-        .buttonStyle(.plain)
-        .help("Collapse (Esc)")
+        .buttonStyle(IslandButtonStyle())
+        .help("Close (Esc)")
+        .accessibilityLabel("Close")
     }
 }
 

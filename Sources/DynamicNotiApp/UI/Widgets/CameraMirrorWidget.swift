@@ -149,7 +149,7 @@ public struct CameraMirrorWidget: View {
                             .padding(.vertical, 3.5)
                             .background(Color.black.opacity(0.72), in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(IslandButtonStyle())
                         .help("Open captured file in Preview / QuickTime")
                     }
 
@@ -162,7 +162,7 @@ public struct CameraMirrorWidget: View {
                             .frame(width: 24, height: 24)
                             .background(Color.black.opacity(0.55), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help("Open ~/Pictures/Notch Space")
                 }
                 .padding(.horizontal, 8)
@@ -182,7 +182,7 @@ public struct CameraMirrorWidget: View {
                             .frame(width: 28, height: 28)
                             .background(Color.white.opacity(0.14), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help("Flip Mirror Preview")
 
                     // Photo Shutter Button
@@ -201,7 +201,7 @@ public struct CameraMirrorWidget: View {
                         .padding(.vertical, 6)
                         .background(Color.white, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help("Take Photo (saves to ~/Pictures/Notch Space & File Shelf)")
 
                     // Video Record / Stop Button
@@ -234,7 +234,7 @@ public struct CameraMirrorWidget: View {
                             in: Capsule()
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help(coordinator.isRecordingVideo ? "Stop Video Recording" : "Record Video")
 
                     // Microphone Audio Toggle for Video Recording
@@ -247,7 +247,7 @@ public struct CameraMirrorWidget: View {
                             .frame(width: 28, height: 28)
                             .background(Color.white.opacity(0.14), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .disabled(coordinator.isRecordingVideo)
                     .opacity(coordinator.isRecordingVideo ? 0.5 : 1.0)
                     .help(coordinator.cameraRecordWithAudio ? "Recording Audio: ON" : "Recording Audio: OFF")

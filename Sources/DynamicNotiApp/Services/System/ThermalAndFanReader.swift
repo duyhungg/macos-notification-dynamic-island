@@ -99,11 +99,16 @@ public final class ThermalAndFanReader: @unchecked Sendable {
         ("Te05", "Te05 CPU"), ("Te09", "Te09 CPU"), ("Te0H", "Te0H CPU"),
         ("Te0L", "Te0L CPU"), ("Te0P", "Te0P CPU"), ("Te0S", "Te0S CPU"),
         ("Tf04", "Tf04 CPU"), ("Tf09", "Tf09 CPU"), ("Tf0A", "Tf0A CPU"), ("Tf0B", "Tf0B CPU"),
+        // M5 Super & Performance cores
+        ("Tp00", "Tp00 CPU"), ("Tp04", "Tp04 CPU"), ("Tp08", "Tp08 CPU"), ("Tp0C", "Tp0C CPU"),
+        ("Tp0G", "Tp0G CPU"), ("Tp0K", "Tp0K CPU"), ("Tp0O", "Tp0O CPU"), ("Tp0R", "Tp0R CPU"),
+        ("Tp0U", "Tp0U CPU"), ("Tp0a", "Tp0a CPU"), ("Tp0d", "Tp0d CPU"), ("Tp0g", "Tp0g CPU"),
         // Intel CPU fallback
         ("TC0P", "TC0P CPU"), ("TC0D", "TC0D CPU"),
         // M1 / M2 / M3 / M4 & Intel GPU
         ("Tg05", "Tg05 GPU"), ("Tg0D", "Tg0D GPU"), ("Tg0L", "Tg0L GPU"),
         ("Tg0T", "Tg0T GPU"), ("Tg0f", "Tg0f GPU"), ("Tg0j", "Tg0j GPU"),
+        ("Tg0U", "Tg0U GPU"), ("Tg0X", "Tg0X GPU"), ("Tg0d", "Tg0d GPU"), ("Tg0g", "Tg0g GPU"),
         ("Tf14", "Tf14 GPU"), ("Tf18", "Tf18 GPU"), ("Tf24", "Tf24 GPU"), ("TG0P", "TG0P GPU"),
         // Battery
         ("TB0T", "TB0T Battery"), ("TB1T", "TB1T Battery"), ("TB2T", "TB2T Battery")
@@ -145,6 +150,14 @@ public final class ThermalAndFanReader: @unchecked Sendable {
         }
 
         return ThermalSensorClassifier.buildSnapshot(readings: readings, fans: fans)
+    }
+
+    /// Number of fans the SMC reports, or `nil` if the SMC could not be read. MacBook Air has none.
+    public func readFanCount() -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let count = readSMCDoubleLocked(key: "FNum") { return Int(count.rounded()) }
+        return ensureSMCConnectionLocked() == nil ? nil : 0
     }
 
     // MARK: - AppleSMC Reader

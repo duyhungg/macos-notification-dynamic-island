@@ -214,7 +214,7 @@ public final class IslandWindowController {
             self.updatePanelIgnoresMouseEvents(pointerInsideVisiblePill: inside)
         }
         interactionMonitor.onClickedOutsideExpanded = { [weak self] in
-            self?.coordinator.dispatch(.escapePressed)
+            self?.coordinator.dispatch(.clickedOutside)
         }
 
         interactionMonitor.onHoverDwell = { [weak self] in

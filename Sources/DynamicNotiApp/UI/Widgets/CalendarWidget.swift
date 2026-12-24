@@ -9,7 +9,7 @@ public struct CalendarWidget: View {
     private enum SubMode: String, CaseIterable {
         case events = "Events"
         case countdowns = "Countdowns"
-        case worldClock = "World"
+        case worldClock = "World Clock"
     }
 
     @Bindable var coordinator: IslandCoordinator
@@ -63,7 +63,7 @@ public struct CalendarWidget: View {
                         .padding(.vertical, 3.5)
                         .background(subMode == mode ? Color.white : Color.white.opacity(0.08), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
             }
 
             Spacer()
@@ -76,7 +76,7 @@ public struct CalendarWidget: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.6))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .help("Refresh Calendar")
             } else if subMode == .countdowns {
                 Button {
@@ -90,7 +90,7 @@ public struct CalendarWidget: View {
                         .padding(.vertical, 3.5)
                         .background(Color.blue.opacity(0.75), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
             }
         }
     }
@@ -271,7 +271,7 @@ public struct CalendarWidget: View {
                         .padding(.vertical, 4)
                         .background(Color.green.opacity(0.82), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
             }
         }
         .padding(.horizontal, 9)
@@ -308,7 +308,7 @@ public struct CalendarWidget: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .background(Color.blue, in: Capsule())
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .disabled(newEventTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -356,7 +356,7 @@ public struct CalendarWidget: View {
                                         .font(.system(size: 9, weight: .bold))
                                         .foregroundStyle(Color.white.opacity(0.45))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(IslandButtonStyle())
                             }
                         }
                         .padding(.horizontal, 9)
@@ -429,7 +429,7 @@ public struct CalendarWidget: View {
                     .padding(.vertical, 5)
                     .background(Color.blue, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(IslandButtonStyle())
             .padding(.top, 2)
         }
         .padding(.horizontal, 10)

@@ -306,12 +306,14 @@ public enum NotchGeometryCalculator {
                 baseDeckHeight = 232
             case .system:
                 baseDeckWidth = 556
-                baseDeckHeight = 230
+                baseDeckHeight = 204
             }
 
-            let minWidthForNotch = attached ? (geometry.notchDeadZoneWidth + 220) : baseDeckWidth
+            let minWidthForNotch = attached ? (geometry.notchDeadZoneWidth + 280) : baseDeckWidth
             let finalWidth = min(max(baseDeckWidth, minWidthForNotch), maxContentWidth)
-            let finalHeight = min(baseDeckHeight + safeTop, maxContentHeight)
+            // The notch layout's tab bar stacks icons above labels, so it is taller than the floating header
+            let tabBarExtra: CGFloat = attached ? 16 : 0
+            let finalHeight = min(baseDeckHeight + tabBarExtra + safeTop, maxContentHeight)
 
             return IslandVisualDimensions(
                 width: finalWidth,

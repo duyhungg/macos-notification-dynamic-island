@@ -56,6 +56,7 @@ public final class IslandCoordinator {
     public private(set) var fanThermalFailsafeActive: Bool = false
     public private(set) var fanControlStatusMessage: String?
     public private(set) var isFanControlBusy: Bool = false
+    public private(set) var hasControllableFans: Bool = true
     public private(set) var bluetoothDevices: [BluetoothBatteryDetails] = []
     public private(set) var currentLyrics: ParsedLyrics?
     public private(set) var isLoadingLyrics: Bool = false
@@ -293,9 +294,9 @@ public final class IslandCoordinator {
         case .expand(let tab):
             if let tab {
                 dispatch(.selectTab(tab))
-            } else {
-                dispatch(.clicked)
             }
+            // Pin open: the pointer is usually elsewhere when a URL command arrives.
+            dispatch(.clicked)
 
         case .collapse:
             dispatch(.escapePressed)
@@ -619,6 +620,7 @@ public final class IslandCoordinator {
             self.fanThermalFailsafeActive = self.fanControlService.thermalFailsafeActive
             self.fanControlStatusMessage = self.fanControlService.statusMessage
             self.isFanControlBusy = self.fanControlService.isBusy
+            self.hasControllableFans = self.fanControlService.hasFans
         }
 
         systemMonitorService.onMetricsUpdated = { [weak self] metrics in

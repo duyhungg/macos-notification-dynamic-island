@@ -48,6 +48,7 @@ public final class GlobalInteractionMonitor {
     private var lastDisplayID: UInt32 = 0
     private var lastPolledLocation: NSPoint = .zero
 
+    private nonisolated static let hotKeySignature = OSType(0x444E_5449) // 'DNTI'
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
@@ -292,7 +293,12 @@ public final class GlobalInteractionMonitor {
                     nil,
                     &hotKeyID
                 )
-                guard status == noErr, hotKeyID.id == 1 else { return noErr }
+                // Other hotkeys (e.g. the Telex ⌃Space fallback) share this event target: let their handlers run.
+                guard status == noErr,
+                      hotKeyID.signature == GlobalInteractionMonitor.hotKeySignature,
+                      hotKeyID.id == 1 else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 let monitor = Unmanaged<GlobalInteractionMonitor>.fromOpaque(userData).takeUnretainedValue()
                 Task { @MainActor in
                     monitor.onHotkeyTriggered?()
@@ -305,11 +311,10 @@ public final class GlobalInteractionMonitor {
             &eventHandlerRef
         )
 
-        let signature = OSType(0x444E5449) // 'DNTI'
         RegisterEventHotKey(
             UInt32(kVK_Space),
             UInt32(optionKey),
-            EventHotKeyID(signature: signature, id: 1),
+            EventHotKeyID(signature: Self.hotKeySignature, id: 1),
             GetApplicationEventTarget(),
             0,
             &hotKeyRef

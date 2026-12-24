@@ -6,7 +6,6 @@ import Foundation
 public final class ScreenshotWatcherService {
     public var onCaptureDetected: ((URL, Bool) -> Void)?
 
-    private var directoryDescriptor: Int32 = -1
     private var dispatchSource: (any DispatchSourceFileSystemObject)?
     private var watchedDirectoryURL: URL?
     private var knownFileNames: Set<String> = []
@@ -21,40 +20,21 @@ public final class ScreenshotWatcherService {
         watchedDirectoryURL = dirURL
         knownFileNames = Self.snapshotFileNames(in: dirURL)
 
-        let fd = open(dirURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        directoryDescriptor = fd
-
-        let source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .extend],
-            queue: DispatchQueue.global(qos: .utility)
-        )
-
-        source.setEventHandler { [weak self] in
-            Task { @MainActor [weak self] in
+        dispatchSource = DirectoryEventSource.start(
+            watching: dirURL,
+            eventMask: [.write, .rename, .extend]
+        ) { [weak self] in
+            Task { @MainActor in
                 self?.scheduleDirectoryScan()
             }
         }
-
-        source.setCancelHandler {
-            close(fd)
-        }
-
-        dispatchSource = source
-        source.resume()
     }
 
     public func stop() {
         pendingDebounceTask?.cancel()
         pendingDebounceTask = nil
-        if let source = dispatchSource {
-            source.cancel()
-            dispatchSource = nil
-        } else if directoryDescriptor >= 0 {
-            close(directoryDescriptor)
-        }
-        directoryDescriptor = -1
+        dispatchSource?.cancel()
+        dispatchSource = nil
         watchedDirectoryURL = nil
     }
 

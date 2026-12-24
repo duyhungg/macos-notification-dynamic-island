@@ -8,6 +8,7 @@ public struct ClipboardWidget: View {
     @Bindable var coordinator: IslandCoordinator
     @State private var searchQuery: String = ""
     @State private var copiedEntryID: UUID?
+    @State private var hoveredEntryID: UUID?
 
     public init(coordinator: IslandCoordinator) {
         self.coordinator = coordinator
@@ -24,7 +25,7 @@ public struct ClipboardWidget: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.45))
 
-                    TextField("Search clips…", text: $searchQuery)
+                    TextField("Search clipboard…", text: $searchQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.white)
@@ -40,7 +41,7 @@ public struct ClipboardWidget: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(Color.white.opacity(0.45))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(IslandButtonStyle())
                     }
                 }
                 .padding(.horizontal, 9)
@@ -56,22 +57,14 @@ public struct ClipboardWidget: View {
                         .frame(width: 26, height: 26)
                         .background(Color.white.opacity(0.08), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .help(coordinator.isClipboardPaused ? "Resume Clipboard Tracking" : "Pause Clipboard Tracking")
 
                 if !coordinator.clipboardEntries.isEmpty {
-                    Button {
+                    IslandConfirmButton(title: "Clear", confirmTitle: "Clear all?") {
                         coordinator.clipboardService.clearUnpinned()
-                    } label: {
-                        Text("Clear")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.68))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .help("Clear unpinned entries")
+                    .help("Clear everything except pinned items")
                 }
             }
 
@@ -115,7 +108,7 @@ public struct ClipboardWidget: View {
                     .foregroundStyle(Color.white.opacity(0.92))
                     .lineLimit(1)
 
-                Text(Self.relativeFormatter.localizedString(for: entry.copiedAt, relativeTo: Date()))
+                Text(Self.relativeTime(since: entry.copiedAt))
                     .font(.system(size: 9.5))
                     .foregroundStyle(Color.white.opacity(0.42))
             }
@@ -132,18 +125,11 @@ public struct ClipboardWidget: View {
                         .frame(width: 22, height: 22)
                         .background(Color.white.opacity(entry.isPinned ? 0.14 : 0.05), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .help(entry.isPinned ? "Unpin" : "Pin to top")
 
                 Button {
-                    coordinator.clipboardService.copyEntry(entry)
-                    copiedEntryID = entry.id
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_100_000_000)
-                        if copiedEntryID == entry.id {
-                            copiedEntryID = nil
-                        }
-                    }
+                    copy(entry)
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: justCopied ? "checkmark" : "doc.on.doc")
@@ -156,7 +142,7 @@ public struct ClipboardWidget: View {
                     .padding(.vertical, 4)
                     .background(justCopied ? Color.green : Color.blue.opacity(0.72), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
 
                 Button {
                     coordinator.clipboardService.remove(id: entry.id)
@@ -164,14 +150,41 @@ public struct ClipboardWidget: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Color.white.opacity(0.42))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 22, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
+                .help("Remove")
             }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5.5)
-        .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+            justCopied
+                ? Color.green.opacity(0.22)
+                : Color.white.opacity(hoveredEntryID == entry.id ? 0.14 : 0.065),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture { copy(entry) }
+        .onHover { inside in
+            if inside {
+                hoveredEntryID = entry.id
+            } else if hoveredEntryID == entry.id {
+                hoveredEntryID = nil
+            }
+        }
+        .help("Click to copy")
+    }
+
+    private func copy(_ entry: ClipboardEntry) {
+        coordinator.clipboardService.copyEntry(entry)
+        copiedEntryID = entry.id
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            if copiedEntryID == entry.id {
+                copiedEntryID = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -224,7 +237,7 @@ public struct ClipboardWidget: View {
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 20))
                 .foregroundStyle(Color.white.opacity(0.45))
-            Text(searchQuery.isEmpty ? "Copy anything (⌘C) to save it here" : "No matching clips")
+            Text(searchQuery.isEmpty ? "Copy anything (⌘C) to save it here" : "No matches")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.68))
             Text("Supports text, links, hex colors, and screenshots")
@@ -232,6 +245,10 @@ public struct ClipboardWidget: View {
                 .foregroundStyle(Color.white.opacity(0.42))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private static func relativeTime(since date: Date) -> String {
+        Date().timeIntervalSince(date) < 10 ? "Just now" : relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {

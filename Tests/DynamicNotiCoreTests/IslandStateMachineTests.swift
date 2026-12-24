@@ -33,6 +33,32 @@ struct IslandStateMachineTests {
         #expect(state.isPinnedOpen == false)
     }
 
+    @Test("Clicking inside a hover-opened or tab-selected deck pins it open")
+    func clickPinsAlreadyExpandedDeck() {
+        for opening in [IslandEvent.hoverDwellCompleted, .selectTab(.notes)] {
+            var state = IslandMachineState(phase: .idle, selectedTab: .notes)
+            state = IslandStateMachine.reduce(state: state, event: opening)
+            #expect(state.isPinnedOpen == false)
+
+            state = IslandStateMachine.reduce(state: state, event: .clicked)
+            state = IslandStateMachine.reduce(state: state, event: .hoverExited)
+            #expect(state.phase == .expanded(.notes))
+
+            state = IslandStateMachine.reduce(state: state, event: .escapePressed)
+            #expect(state.phase == .idle)
+            #expect(state.isPinnedOpen == false)
+        }
+    }
+
+    @Test("Hover reopens unpinned after a drag interrupted a pinned deck")
+    func hoverAfterDragIsNotPinned() {
+        var state = IslandMachineState(phase: .expanded(.shelf), selectedTab: .shelf, isPinnedOpen: true)
+        for event in [IslandEvent.dragEnteredTopZone, .dragExitedTopZone, .hoverDwellCompleted, .hoverExited] {
+            state = IslandStateMachine.reduce(state: state, event: event)
+        }
+        #expect(state.phase == .idle)
+    }
+
     @Test("Transient HUD preempts compact state and restores compact on expiry")
     func transientHUDPreemptsAndRestores() {
         var state = IslandMachineState(phase: .compact, hasActiveActivities: true)
@@ -88,5 +114,31 @@ struct IslandStateMachineTests {
 
         state = IslandStateMachine.reduce(state: state, event: .setEnabled(true))
         #expect(state.phase == .compact)
+    }
+
+    @Test("Pin button keeps the deck open through outside clicks, pointer exit, and file drags")
+    func lockKeepsDeckOpen() {
+        func run(_ events: [IslandEvent], from state: IslandMachineState = IslandMachineState()) -> IslandMachineState {
+            events.reduce(state) { IslandStateMachine.reduce(state: $0, event: $1) }
+        }
+
+        let clicked = run([.clicked, .clickedOutside])
+        #expect(clicked.phase == .idle)
+
+        let locked = run([.hoverDwellCompleted, .selectTab(.system), .lockToggled])
+        #expect(locked.isLockedOpen)
+        #expect(run([.hoverExited, .clickedOutside], from: locked).phase == .expanded(.system))
+        #expect(run([.dragEnteredTopZone, .dragExitedTopZone], from: locked).phase == .expanded(.system))
+
+        for close in [IslandEvent.escapePressed, .hotkeyToggled] {
+            let closed = run([close], from: locked)
+            #expect(closed.phase == .idle)
+            #expect(!closed.isLockedOpen)
+        }
+
+        let unlocked = run([.lockToggled], from: locked)
+        #expect(unlocked.phase == .expanded(.system))
+        #expect(run([.clickedOutside], from: unlocked).phase == .idle)
+        #expect(!run([.lockToggled]).isLockedOpen)
     }
 }

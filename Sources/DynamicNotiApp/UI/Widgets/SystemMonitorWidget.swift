@@ -33,42 +33,10 @@ public struct SystemMonitorWidget: View {
                     .padding(.vertical, 5)
                     .background(coordinator.isQuietFocusActive ? Color.indigo : Color.white.opacity(0.10), in: Capsule())
                 }
-                .buttonStyle(.plain)
-                .help("Quiet Focus silences non-critical HUD popups and runs optional 'Notch Space Focus On/Off' Shortcut")
+                .buttonStyle(IslandButtonStyle())
+                .help("Silence pop-ups except low battery. Also runs your 'Notch Space Focus On/Off' shortcut if you made one.")
 
-                Button {
-                    coordinator.preferences.pinNetworkOnNotch.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("Pin Net")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(coordinator.preferences.pinNetworkOnNotch ? Color.black : Color.white.opacity(0.82))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(coordinator.preferences.pinNetworkOnNotch ? Color.cyan : Color.white.opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Pin live network speed onto the collapsed notch")
-
-                Button {
-                    coordinator.preferences.pinThermalOnNotch.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "thermometer.medium")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("Pin °C")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .foregroundStyle(coordinator.preferences.pinThermalOnNotch ? Color.black : Color.white.opacity(0.82))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(coordinator.preferences.pinThermalOnNotch ? Color.orange : Color.white.opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .help("Pin live CPU temperature & fan RPM onto the collapsed notch")
+                showOnNotchMenu
 
                 if !coordinator.systemMetrics.thermal.fans.isEmpty {
                     fanControlMenu
@@ -110,6 +78,30 @@ public struct SystemMonitorWidget: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var showOnNotchMenu: some View {
+        let isActive = coordinator.preferences.pinNetworkOnNotch || coordinator.preferences.pinThermalOnNotch
+        return Menu {
+            Toggle("Network speed", isOn: $coordinator.preferences.pinNetworkOnNotch)
+            Toggle("Temperature and fan speed", isOn: $coordinator.preferences.pinThermalOnNotch)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "rectangle.topthird.inset.filled")
+                    .font(.system(size: 10, weight: .bold))
+                Text("Show on Notch")
+                    .font(.system(size: 10.5, weight: .semibold))
+            }
+            .foregroundStyle(isActive ? Color.black : Color.white.opacity(0.85))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(isActive ? Color.cyan : Color.white.opacity(0.10), in: Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(IslandButtonStyle())
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Keep live readings visible on the closed notch")
+    }
+
     private var fanControlMenu: some View {
         let isManual = coordinator.fanControlMode.isManual
         let isFailsafe = coordinator.fanThermalFailsafeActive
@@ -124,41 +116,41 @@ public struct SystemMonitorWidget: View {
                 Button {
                     coordinator.fanControlService.setMode(.auto)
                 } label: {
-                    Label("Auto (macOS)", systemImage: coordinator.fanControlMode == .auto ? "checkmark" : "sparkles")
+                    Label("Automatic", systemImage: coordinator.fanControlMode == .auto ? "checkmark" : "sparkles")
                 }
 
                 Button {
                     coordinator.fanControlService.setMode(.fullBlast)
                 } label: {
-                    Label("Full Blast (\(maxRPM) RPM)", systemImage: coordinator.fanControlMode == .fullBlast ? "checkmark" : "wind")
+                    Label("Full speed (\(maxRPM) RPM)", systemImage: coordinator.fanControlMode == .fullBlast ? "checkmark" : "wind")
                 }
 
                 Button {
                     coordinator.fanControlService.setMode(.sensorCurve(minTempC: 50, maxTempC: 80))
                 } label: {
-                    Label("Sensor Curve (50°–80°C)", systemImage: "waveform.path.ecg")
+                    Label("Cooler (50°–80°C)", systemImage: "waveform.path.ecg")
                 }
 
                 Divider()
 
                 ForEach([0.30, 0.50, 0.75], id: \.self) { ratio in
                     let rpm = Int((Double(minRPM) + Double(maxRPM - minRPM) * ratio).rounded())
-                    Button("Constant \(rpm) RPM (\(Int(ratio * 100))%)") {
+                    Button("Fixed at \(rpm) RPM (\(Int(ratio * 100))%)") {
                         coordinator.fanControlService.setMode(.constantRPM(rpm))
                     }
                 }
 
                 Divider()
 
-                Button("Fan Settings & Failsafe...") {
+                Button("Fan Settings…") {
                     coordinator.onOpenSettingsRequested?()
                 }
             } else {
-                Text("Fan Control Helper not installed (Read-Only)")
-                Button("Install Fan Helper (Admin)...") {
+                Text("Changing fan speed needs a one-time setup")
+                Button("Set Up Fan Control…") {
                     coordinator.fanControlService.installHelper()
                 }
-                Button("Open Settings...") {
+                Button("Open Settings…") {
                     coordinator.onOpenSettingsRequested?()
                 }
             }
@@ -175,10 +167,11 @@ public struct SystemMonitorWidget: View {
             .padding(.vertical, 5)
             .background(pillBg, in: Capsule())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(IslandButtonStyle())
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Control MacBook fan speed (Auto / Full Blast / Constant RPM / Sensor Curve)")
+        .help("Change fan speed")
     }
 
     private var keepAwakeControl: some View {
@@ -206,7 +199,7 @@ public struct SystemMonitorWidget: View {
                 .padding(.trailing, 6)
                 .padding(.vertical, 5)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(IslandButtonStyle())
 
             Menu {
                 ForEach(KeepAwakeDuration.allCases) { preset in
@@ -268,8 +261,8 @@ public struct SystemMonitorWidget: View {
             .frame(height: 5)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
+        .frame(height: 46)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
@@ -285,7 +278,7 @@ public struct SystemMonitorWidget: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(0.65))
                 Spacer()
-                Text(String(format: "%.1f/%.0fG", used, total))
+                Text(String(format: "%.1f GB", used))
                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(Color.white)
@@ -302,9 +295,10 @@ public struct SystemMonitorWidget: View {
             .frame(height: 5)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
+        .frame(height: 46)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .help(String(format: "%.1f of %.0f GB in use", used, total))
     }
 
     private var thermalFanCard: some View {
@@ -327,28 +321,19 @@ public struct SystemMonitorWidget: View {
                     .foregroundStyle(temp != nil ? color : Color.white.opacity(0.45))
             }
 
-            HStack(spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12))
-                        Capsule()
-                            .fill(color)
-                            .frame(width: max(4, geo.size.width * ratio))
-                    }
-                }
-                .frame(height: 5)
-
-                if let rpm = thermal.primaryFanRPM {
-                    Text(rpm > 0 ? "\(FanMetrics.formatCompactRPM(rpm))" : "0")
-                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(rpm > 0 ? Color.cyan : Color.white.opacity(0.45))
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule()
+                        .fill(color)
+                        .frame(width: max(4, geo.size.width * ratio))
                 }
             }
+            .frame(height: 5)
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
+        .frame(height: 46)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
@@ -360,7 +345,7 @@ public struct SystemMonitorWidget: View {
             Text("Fan \(fan.index + 1)")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(Color.white)
-            Text("• \(fan.currentRPM) RPM")
+            Text(fan.currentRPM > 0 ? "• \(fan.currentRPM) RPM" : "• Off")
                 .font(.system(size: 10, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(fan.currentRPM > 0 ? Color.cyan : Color.white.opacity(0.55))
@@ -417,8 +402,8 @@ public struct SystemMonitorWidget: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
+        .frame(height: 46)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 
@@ -469,7 +454,7 @@ public struct SystemMonitorWidget: View {
                     .strokeBorder(device.isDefault ? Color.blue.opacity(0.65) : Color.clear, lineWidth: 0.75)
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(IslandButtonStyle())
         .help("Switch Audio Output to \(device.name)")
     }
 }

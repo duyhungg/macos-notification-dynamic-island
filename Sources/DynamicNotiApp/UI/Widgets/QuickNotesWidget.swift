@@ -51,7 +51,7 @@ public struct QuickNotesWidget: View {
                         .padding(.vertical, 4)
                         .background(Color.white.opacity(0.1), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .help("Insert current timestamp bullet")
 
                 Button {
@@ -69,21 +69,13 @@ public struct QuickNotesWidget: View {
                         .padding(.vertical, 4)
                         .background(copiedFeedback ? Color.green : Color.blue.opacity(0.75), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .disabled(coordinator.quickNotesText.isEmpty)
 
                 if !coordinator.quickNotesText.isEmpty {
-                    Button {
+                    IslandConfirmButton(title: "Clear", confirmTitle: "Delete all?") {
                         coordinator.notesService.clear()
-                    } label: {
-                        Text("Clear")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.6))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.white.opacity(0.08), in: Capsule())
                     }
-                    .buttonStyle(.plain)
                 }
             }
 

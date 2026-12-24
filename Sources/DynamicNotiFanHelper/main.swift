@@ -5,7 +5,7 @@ import IOKit
 
 // MARK: - AppleSMC Read/Write Controller (Root Privileged Daemon)
 
-private final class SMCController: @unchecked Sendable {
+private final class SMCController: SMCKeyAccess, @unchecked Sendable {
     private struct SMCKeyDataVers {
         var major: UInt8 = 0
         var minor: UInt8 = 0
@@ -125,6 +125,10 @@ private final class SMCController: @unchecked Sendable {
         return info
     }
 
+    func hasKey(_ key: String) -> Bool {
+        keyInfo(for: key) != nil
+    }
+
     func readDouble(key: String) -> Double? {
         guard let conn = ensureConnection(), let info = keyInfo(for: key) else { return nil }
         var input = SMCParamStruct()
@@ -142,7 +146,6 @@ private final class SMCController: @unchecked Sendable {
         return SMCValueDecoder.decode(type: info.type, bytes: bytes)
     }
 
-    @discardableResult
     func writeDouble(key: String, value: Double) -> Bool {
         guard let conn = ensureConnection(),
               let info = keyInfo(for: key),
@@ -169,133 +172,6 @@ private final class SMCController: @unchecked Sendable {
         return kr == KERN_SUCCESS && output.result == 0
     }
 
-    func readFanBounds() -> [FanMetrics] {
-        guard let countVal = readDouble(key: "FNum") else { return [] }
-        let count = min(max(Int(countVal.rounded()), 0), 8)
-        guard count > 0 else { return [] }
-
-        return (0..<count).map { idx in
-            let current = Int((readDouble(key: "F\(idx)Ac") ?? 0).rounded())
-            let minRPM = Int((readDouble(key: "F\(idx)Mn") ?? 1200).rounded())
-            let maxRPM = Int((readDouble(key: "F\(idx)Mx") ?? 6000).rounded())
-            return FanMetrics(index: idx, currentRPM: current, minRPM: minRPM, maxRPM: maxRPM)
-        }
-    }
-
-    @discardableResult
-    func setAuto() -> Bool {
-        let fans = readFanBounds()
-        guard !fans.isEmpty else { return false }
-
-        var anySuccess = false
-        // Disable Apple Silicon thermal test override if present
-        if keyInfo(for: "Ftst") != nil {
-            _ = writeDouble(key: "Ftst", value: 0)
-        }
-        // Reset classic Intel force bitmask if present
-        if keyInfo(for: "FS! ") != nil {
-            if writeDouble(key: "FS! ", value: 0) {
-                anySuccess = true
-            }
-        }
-        for fan in fans {
-            if writeDouble(key: "F\(fan.index)Md", value: 0) {
-                anySuccess = true
-            }
-        }
-        return anySuccess
-    }
-
-    @discardableResult
-    func setFullBlast() -> Bool {
-        let fans = readFanBounds()
-        guard !fans.isEmpty else { return false }
-        return applyTargets(fans.map { ($0.index, $0.maxRPM) }, allFans: fans)
-    }
-
-    @discardableResult
-    func setConstantRPM(fanIndex: Int?, rpm: Int) -> Bool {
-        let fans = readFanBounds()
-        guard !fans.isEmpty else { return false }
-
-        let targets: [(Int, Int)]
-        if let idx = fanIndex, idx >= 0, let fan = fans.first(where: { $0.index == idx }) {
-            let clamped = FanCurveCalculator.clampedRPM(rpm, minRPM: fan.minRPM, maxRPM: fan.maxRPM)
-            targets = [(fan.index, clamped)]
-        } else {
-            targets = fans.map { fan in
-                (fan.index, FanCurveCalculator.clampedRPM(rpm, minRPM: fan.minRPM, maxRPM: fan.maxRPM))
-            }
-        }
-        return applyTargets(targets, allFans: fans)
-    }
-
-    @discardableResult
-    func applySensorCurve(minTempC: Double, maxTempC: Double, currentTempC: Double) -> Bool {
-        let fans = readFanBounds()
-        guard !fans.isEmpty else { return false }
-
-        let targets = fans.map { fan in
-            let rpm = FanCurveCalculator.targetRPM(
-                forTempC: currentTempC,
-                minTempC: minTempC,
-                maxTempC: maxTempC,
-                minRPM: fan.minRPM,
-                maxRPM: fan.maxRPM
-            )
-            return (fan.index, rpm)
-        }
-        return applyTargets(targets, allFans: fans)
-    }
-
-    private func applyTargets(_ targets: [(Int, Int)], allFans: [FanMetrics]) -> Bool {
-        // Classic Intel force mask support
-        if keyInfo(for: "FS! ") != nil {
-            var mask: UInt16 = 0
-            for (idx, _) in targets where idx < 16 {
-                mask |= (1 << UInt16(idx))
-            }
-            _ = writeDouble(key: "FS! ", value: Double(mask))
-        }
-
-        // Step 1: Try direct manual mode (works immediately on M1/M2 and unlocked M3/M4)
-        var lockedInSystemMode = false
-        for (idx, _) in targets {
-            _ = writeDouble(key: "F\(idx)Md", value: 1)
-            let readBack = Int((readDouble(key: "F\(idx)Md") ?? 0).rounded())
-            if readBack != 1 {
-                lockedInSystemMode = true
-            }
-        }
-
-        // Step 2: M3/M4 thermalmonitord unlock handshake via Ftst = 1 with retry window (up to 3.0s)
-        if lockedInSystemMode, keyInfo(for: "Ftst") != nil {
-            _ = writeDouble(key: "Ftst", value: 1)
-            for _ in 0..<12 {
-                usleep(250_000)
-                var allUnlocked = true
-                for (idx, _) in targets {
-                    _ = writeDouble(key: "F\(idx)Md", value: 1)
-                    let modeNow = Int((readDouble(key: "F\(idx)Md") ?? 0).rounded())
-                    if modeNow != 1 {
-                        allUnlocked = false
-                    }
-                }
-                if allUnlocked { break }
-            }
-        }
-
-        // Step 3: Write target RPMs to all requested fans
-        var anySuccess = false
-        for (idx, targetRPM) in targets {
-            _ = writeDouble(key: "F\(idx)Md", value: 1)
-            if writeDouble(key: "F\(idx)Tg", value: Double(targetRPM)) {
-                anySuccess = true
-            }
-        }
-        return anySuccess
-    }
-
     func readPeakCPUTempC() -> Double? {
         var readings: [ThermalSensorReading] = []
 
@@ -317,7 +193,9 @@ private final class SMCController: @unchecked Sendable {
         }
 
         if readings.isEmpty {
-            for key in ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0H", "Tp0L", "Tp1h", "Tp1t", "Te05", "Te0S", "Tf04", "Tf09", "TC0P", "TC0D"] {
+            for key in ["Tp01", "Tp05", "Tp09", "Tp0D", "Tp0H", "Tp0L", "Tp1h", "Tp1t", "Te05", "Te0S", "Tf04", "Tf09", "TC0P", "TC0D",
+                        // M5
+                        "Tp00", "Tp04", "Tp08", "Tp0C", "Tp0G", "Tp0K", "Tp0O", "Tp0R", "Tp0U", "Tp0a", "Tp0d", "Tp0g", "Tp0m"] {
                 if let temp = readDouble(key: key), temp >= 5, temp <= 125 {
                     readings.append(ThermalSensorReading(name: "\(key) CPU", celsius: temp))
                 }
@@ -370,12 +248,25 @@ private final class SMCController: @unchecked Sendable {
 
 private final class FanHelperDaemon: @unchecked Sendable {
     private let lock = NSLock()
-    private let smc = SMCController()
+    private let smc: SMCController
+    private let fans: FanHardwareController
     private var activeMode: FanControlMode = .auto
     private var activeFanIndex: Int?
     private var lastHeartbeat: Date = Date()
     private var thermalFailsafeActive: Bool = false
     private var timer: DispatchSourceTimer?
+    private var consecutiveFailures = 0
+
+    // First unlock on M4 can take ~7s. The control loop retries every tick, so it only waits briefly.
+    private static let commandUnlockTimeout: TimeInterval = 10
+    private static let loopUnlockTimeout: TimeInterval = 3
+    private static let maxConsecutiveFailures = 5
+
+    init() {
+        let smc = SMCController()
+        self.smc = smc
+        self.fans = FanHardwareController(smc: smc)
+    }
 
     func start() {
         startControlLoop()
@@ -384,7 +275,7 @@ private final class FanHelperDaemon: @unchecked Sendable {
 
     func shutdownSafely() {
         lock.lock()
-        _ = smc.setAuto()
+        _ = fans.setAuto()
         activeMode = .auto
         lock.unlock()
         unlink(FanControlConstants.socketPath)
@@ -415,33 +306,66 @@ private final class FanHelperDaemon: @unchecked Sendable {
 
         // 1. Watchdog: revert to Auto if DynamicNoti.app exited or stopped sending heartbeats
         if Date().timeIntervalSince(lastHeartbeat) > FanControlConstants.watchdogTimeoutSeconds {
-            _ = smc.setAuto()
-            activeMode = .auto
+            revertToAuto()
             return
         }
 
-        // 2. Thermal Failsafe: revert to Auto immediately if SoC hits >= 95°C
+        // 2. Thermal Failsafe: revert to Auto immediately if SoC hits >= 95°C.
+        // Full Blast is exempt: the fans are already at maximum, so Auto could only cool less.
         let currentTemp = smc.readPeakCPUTempC()
-        if FanCurveCalculator.shouldTriggerEmergencyFailsafe(tempC: currentTemp) {
-            _ = smc.setAuto()
-            activeMode = .auto
+        if activeMode != .fullBlast, FanCurveCalculator.shouldTriggerEmergencyFailsafe(tempC: currentTemp) {
+            revertToAuto()
             thermalFailsafeActive = true
             return
         }
 
         // 3. Re-assert manual RPM or update Sensor Curve (prevents Apple Silicon thermalmonitord override)
-        switch activeMode {
-        case .auto:
-            break
-        case .fullBlast:
-            _ = smc.setFullBlast()
-        case .constantRPM(let rpm):
-            _ = smc.setConstantRPM(fanIndex: activeFanIndex, rpm: rpm)
-        case .sensorCurve(let minT, let maxT):
-            if let temp = currentTemp {
-                _ = smc.applySensorCurve(minTempC: minT, maxTempC: maxT, currentTempC: temp)
+        if applyMode(activeMode, fanIndex: activeFanIndex, tempC: currentTemp, unlockTimeout: Self.loopUnlockTimeout) == nil {
+            consecutiveFailures = 0
+        } else {
+            consecutiveFailures += 1
+            if consecutiveFailures >= Self.maxConsecutiveFailures {
+                revertToAuto()
             }
         }
+    }
+
+    private func revertToAuto() {
+        _ = fans.setAuto()
+        activeMode = .auto
+        activeFanIndex = nil
+        consecutiveFailures = 0
+    }
+
+    /// Returns `nil` on success, otherwise the reason to show the user.
+    private func applyMode(
+        _ mode: FanControlMode,
+        fanIndex: Int?,
+        tempC: Double?,
+        unlockTimeout: TimeInterval
+    ) -> String? {
+        let result: Result<Void, FanControlFailure>
+        switch mode {
+        case .auto:
+            result = fans.setAuto()
+        case .fullBlast:
+            result = fans.apply(unlockTimeout: unlockTimeout) { $0.maxRPM }
+        case .constantRPM(let rpm):
+            result = fans.apply(fanIndex: fanIndex, unlockTimeout: unlockTimeout) { _ in rpm }
+        case .sensorCurve(let minT, let maxT):
+            guard let tempC else { return "Cannot read this Mac's CPU temperature, so the curve is unavailable" }
+            result = fans.apply(unlockTimeout: unlockTimeout) { fan in
+                FanCurveCalculator.targetRPM(
+                    forTempC: tempC,
+                    minTempC: minT,
+                    maxTempC: maxT,
+                    minRPM: fan.minRPM,
+                    maxRPM: fan.maxRPM
+                )
+            }
+        }
+        if case .failure(let failure) = result { return failure.message }
+        return nil
     }
 
     private func handleCommand(_ cmd: FanControlCommand) -> FanControlResponse {
@@ -452,72 +376,53 @@ private final class FanHelperDaemon: @unchecked Sendable {
 
         switch cmd.action {
         case .ping, .heartbeat:
-            return FanControlResponse(
-                ok: true,
-                activeMode: activeMode,
-                thermalFailsafeActive: thermalFailsafeActive
-            )
-
+            return response(ok: true)
         case .setAuto:
-            let ok = smc.setAuto()
+            let failure = applyMode(.auto, fanIndex: nil, tempC: nil, unlockTimeout: 0)
             activeMode = .auto
             activeFanIndex = nil
+            consecutiveFailures = 0
             thermalFailsafeActive = false
-            return FanControlResponse(
-                ok: ok,
-                message: ok ? "Fans reset to Automatic" : "No controllable fans found",
-                activeMode: activeMode,
-                thermalFailsafeActive: false
-            )
-
+            return response(ok: failure == nil, message: failure ?? "Fans reset to Automatic")
         case .setFullBlast:
-            let ok = smc.setFullBlast()
-            if ok {
-                activeMode = .fullBlast
-                activeFanIndex = nil
-                thermalFailsafeActive = false
-            }
-            return FanControlResponse(
-                ok: ok,
-                message: ok ? "Full Blast active" : "Failed to write AppleSMC fan target",
-                activeMode: activeMode,
-                thermalFailsafeActive: thermalFailsafeActive
-            )
-
+            return activate(.fullBlast, message: "Full Blast active")
         case .setConstantRPM:
-            guard let rpm = cmd.rpm else {
-                return FanControlResponse(ok: false, message: "Missing rpm", activeMode: activeMode)
-            }
-            let ok = smc.setConstantRPM(fanIndex: cmd.fanIndex, rpm: rpm)
-            if ok {
-                activeMode = .constantRPM(rpm)
-                activeFanIndex = cmd.fanIndex
-                thermalFailsafeActive = false
-            }
-            return FanControlResponse(
-                ok: ok,
-                message: ok ? "Constant RPM active" : "Failed to write AppleSMC fan target",
-                activeMode: activeMode,
-                thermalFailsafeActive: thermalFailsafeActive
-            )
-
+            guard let rpm = cmd.rpm else { return response(ok: false, message: "Missing rpm") }
+            return activate(.constantRPM(rpm), fanIndex: cmd.fanIndex, message: "Constant RPM active")
         case .setSensorCurve:
-            let minT = cmd.minTempC ?? 50.0
-            let maxT = cmd.maxTempC ?? 80.0
-            let currentTemp = smc.readPeakCPUTempC() ?? minT
-            let ok = smc.applySensorCurve(minTempC: minT, maxTempC: maxT, currentTempC: currentTemp)
-            if ok {
-                activeMode = .sensorCurve(minTempC: minT, maxTempC: maxT)
-                activeFanIndex = nil
-                thermalFailsafeActive = false
-            }
-            return FanControlResponse(
-                ok: ok,
-                message: ok ? "Sensor curve active" : "Failed to apply sensor curve",
-                activeMode: activeMode,
-                thermalFailsafeActive: thermalFailsafeActive
-            )
+            let mode = FanControlMode.sensorCurve(minTempC: cmd.minTempC ?? 50.0, maxTempC: cmd.maxTempC ?? 80.0)
+            return activate(mode, message: "Sensor curve active")
         }
+    }
+
+    private func activate(_ mode: FanControlMode, fanIndex: Int? = nil, message: String) -> FanControlResponse {
+        let failure = applyMode(
+            mode,
+            fanIndex: fanIndex,
+            tempC: smc.readPeakCPUTempC(),
+            unlockTimeout: Self.commandUnlockTimeout
+        )
+        lastHeartbeat = Date()
+        if let failure {
+            // Never leave fans half-unlocked while telling the user it failed
+            revertToAuto()
+            return response(ok: false, message: failure)
+        }
+        activeMode = mode
+        activeFanIndex = fanIndex
+        consecutiveFailures = 0
+        thermalFailsafeActive = false
+        return response(ok: true, message: message)
+    }
+
+    private func response(ok: Bool, message: String? = nil) -> FanControlResponse {
+        FanControlResponse(
+            ok: ok,
+            message: message,
+            activeMode: activeMode,
+            thermalFailsafeActive: thermalFailsafeActive,
+            helperVersion: FanControlConstants.helperVersion
+        )
     }
 
     private func runSocketServer() {

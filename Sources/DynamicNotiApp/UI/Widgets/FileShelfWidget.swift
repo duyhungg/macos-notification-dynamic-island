@@ -40,19 +40,11 @@ public struct FileShelfWidget: View {
                                 .padding(.vertical, 4)
                                 .background(Color.blue.opacity(0.75), in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(IslandButtonStyle())
 
-                        Button {
+                        IslandConfirmButton(title: "Clear", confirmTitle: "Remove all?") {
                             coordinator.shelfService.clearAll()
-                        } label: {
-                            Text("Clear")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.6))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.08), in: Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
 
                     Button {
@@ -64,7 +56,7 @@ public struct FileShelfWidget: View {
                             .frame(width: 24, height: 24)
                             .background(Color.white.opacity(0.12), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(IslandButtonStyle())
                     .help("Add Files to Shelf")
                 }
             }
@@ -117,7 +109,7 @@ public struct FileShelfWidget: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.white.opacity(0.65))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IslandButtonStyle())
                 .offset(x: 14, y: -2)
             }
 
