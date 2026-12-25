@@ -250,6 +250,7 @@ private final class FanHelperDaemon: @unchecked Sendable {
     private let lock = NSLock()
     private let smc: SMCController
     private let fans: FanHardwareController
+    private let verifier: PeerVerifier
     private var activeMode: FanControlMode = .auto
     private var activeFanIndex: Int?
     private var lastHeartbeat: Date = Date()
@@ -262,7 +263,8 @@ private final class FanHelperDaemon: @unchecked Sendable {
     private static let loopUnlockTimeout: TimeInterval = 3
     private static let maxConsecutiveFailures = 5
 
-    init() {
+    init(verifier: PeerVerifier) {
+        self.verifier = verifier
         let smc = SMCController()
         self.smc = smc
         self.fans = FanHardwareController(smc: smc)
@@ -455,7 +457,7 @@ private final class FanHelperDaemon: @unchecked Sendable {
             exit(1)
         }
 
-        // Allow unprivileged DynamicNoti.app (user session) to talk to the root daemon over local socket
+        // The app runs unprivileged, so anyone may connect; PeerVerifier decides who is listened to
         chmod(socketPath, 0o666)
 
         guard listen(serverFD, 8) == 0 else {
@@ -471,11 +473,21 @@ private final class FanHelperDaemon: @unchecked Sendable {
             let clientFD = accept(serverFD, nil, nil)
             if clientFD < 0 { continue }
 
+            // A client that connects but never sends anything must not block everyone else
+            var timeout = timeval(tv_sec: 2, tv_usec: 0)
+            setsockopt(clientFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            setsockopt(clientFD, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+
             var buffer = [UInt8](repeating: 0, count: 4096)
             let bytesRead = read(clientFD, &buffer, buffer.count)
             let response: FanControlResponse
 
-            if bytesRead > 0 {
+            if !verifier.isTrusted(clientFD: clientFD) {
+                response = FanControlResponse(
+                    ok: false,
+                    message: "Notch Space has changed since the Fan Helper was installed. Install it again."
+                )
+            } else if bytesRead > 0 {
                 let data = Data(buffer.prefix(bytesRead))
                 if let cmd = try? decoder.decode(FanControlCommand.self, from: data) {
                     response = handleCommand(cmd)
@@ -499,7 +511,13 @@ private final class FanHelperDaemon: @unchecked Sendable {
 
 // MARK: - Entry Point
 
-private let daemon = FanHelperDaemon()
+guard let flag = CommandLine.arguments.firstIndex(of: "--client-requirement"),
+      CommandLine.arguments.indices.contains(flag + 1) else {
+    fputs("DynamicNotiFanHelper: missing --client-requirement\n", stderr)
+    exit(64)
+}
+
+private let daemon = FanHelperDaemon(verifier: PeerVerifier(requirementText: CommandLine.arguments[flag + 1]))
 
 signal(SIGTERM) { _ in
     daemon.shutdownSafely()

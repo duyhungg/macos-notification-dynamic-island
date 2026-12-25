@@ -90,9 +90,24 @@ public final class IslandCoordinator {
     public var onPhaseChanged: ((IslandPhase) -> Void)?
     public var onOpenSettingsRequested: (() -> Void)?
     public var onInputModeDisplayChanged: (() -> Void)?
+    public var onHotKeyChanged: (() -> Void)?
+
+    /// True while Settings waits for a new shortcut, so the current ones do not fire.
+    public var isRecordingHotKey = false {
+        didSet {
+            guard isRecordingHotKey != oldValue else { return }
+            vietnameseIMEService.setHotKeySuspended(isRecordingHotKey)
+            onHotKeyChanged?()
+        }
+    }
+    /// Set when macOS refuses the open/close shortcut because another app owns it.
+    public var isOpenHotKeyUnavailable = false
 
     private let preferencesRepo = PreferencesRepository()
     private var lastOverheatAlertAt: Date?
+    private var timerFocusLink = TimerFocusLink()
+    private var dailyCheckTask: Task<Void, Never>?
+    private var countdownsDay: Date?
     private var hudDismissTask: Task<Void, Never>?
     private var ttlPruneTask: Task<Void, Never>?
     private var captureNoticeTask: Task<Void, Never>?
@@ -120,7 +135,7 @@ public final class IslandCoordinator {
 
         self.machineState = IslandMachineState(
             phase: loadedPrefs.isEnabled ? .idle : .hidden,
-            selectedTab: loadedPrefs.enabledTabs.first ?? .media,
+            selectedTab: loadedPrefs.openingTab ?? loadedPrefs.enabledTabs.first ?? .media,
             isEnabled: loadedPrefs.isEnabled
         )
 
@@ -148,7 +163,9 @@ public final class IslandCoordinator {
             downloadsService.start()
         }
         syncSystemMonitorLifecycle(phase: machineState.phase)
-        countdownItems = countdownStore.allCountdowns()
+        clipboardService.setPersistence(enabled: preferences.saveClipboardHistory)
+        shelfService.loadSavedItems()
+        startDailyChecks()
 
         volumeLevel = audioService.currentVolume
         isMuted = audioService.isMuted
@@ -169,6 +186,13 @@ public final class IslandCoordinator {
     }
 
     public func stopServices() {
+        if timerFocusLink.ownsFocus, isQuietFocusActive {
+            // Do not leave the Mac's Focus on after the timer that started it is gone
+            keepAwakeService.setQuietFocus(false)
+        }
+        dailyCheckTask?.cancel()
+        clipboardService.flush()
+        shelfService.flush()
         hudDismissTask?.cancel()
         ttlPruneTask?.cancel()
         captureNoticeTask?.cancel()
@@ -194,7 +218,10 @@ public final class IslandCoordinator {
 
     public func dispatch(_ event: IslandEvent) {
         let previousPhase = machineState.phase
-        let nextState = IslandStateMachine.reduce(state: machineState, event: event)
+        var nextState = IslandStateMachine.reduce(state: machineState, event: event)
+        if previousPhase.isInteractive, !nextState.phase.isInteractive, let tab = preferences.openingTab {
+            nextState.selectedTab = tab
+        }
 
         withAnimation(animation(from: previousPhase, to: nextState.phase)) {
             machineState = nextState
@@ -211,8 +238,9 @@ public final class IslandCoordinator {
         syncSystemMonitorLifecycle(phase: nextState.phase)
     }
 
-    public func presentHUD(_ hud: SystemHUDKind, duration: TimeInterval? = nil) {
-        guard preferences.isEnabled, preferences.enableSystemHUD else { return }
+    /// `isReminder` banners were asked for on their own, so they do not depend on the pop-up alerts switch.
+    public func presentHUD(_ hud: SystemHUDKind, duration: TimeInterval? = nil, isReminder: Bool = false) {
+        guard preferences.isEnabled, preferences.enableSystemHUD || isReminder else { return }
         if isQuietFocusActive {
             // In Quiet Focus mode, suppress non-critical HUD interruptions except low-battery / explicit toasts
             switch hud {
@@ -448,12 +476,7 @@ public final class IslandCoordinator {
             } else {
                 self.liveActivities.remove(id: "system:timer")
             }
-            if self.preferences.linkFocusWithTimer && snap.mode == .pomodoro {
-                let shouldQuiet = snap.isRunning
-                if self.keepAwakeService.isQuietFocusActive != shouldQuiet {
-                    self.keepAwakeService.setQuietFocus(shouldQuiet, triggerShortcut: true)
-                }
-            }
+            self.syncFocusWithTimer()
             self.syncActivitiesState()
         }
 
@@ -681,8 +704,8 @@ public final class IslandCoordinator {
             self.isLoadingLyrics = loading
         }
 
-        countdownStore.onItemsChanged = { [weak self] items in
-            self?.countdownItems = items
+        countdownStore.onItemsChanged = { [weak self] _ in
+            self?.refreshCountdowns()
         }
 
         downloadsService.onActiveDownloadChanged = { [weak self] active in
@@ -706,6 +729,81 @@ public final class IslandCoordinator {
                 self.presentHUD(.downloadComplete(fileName: fileURL.lastPathComponent))
             }
         }
+    }
+
+    // MARK: - Quiet Focus
+
+    public func toggleQuietFocus() {
+        timerFocusLink.userDidToggle()
+        keepAwakeService.toggleQuietFocus()
+    }
+
+    private func syncFocusWithTimer() {
+        let isFocusing = preferences.linkFocusWithTimer && timerSnapshot.mode == .pomodoro && timerSnapshot.isRunning
+        if let quiet = timerFocusLink.update(isFocusing: isFocusing, isQuietFocusActive: isQuietFocusActive) {
+            keepAwakeService.setQuietFocus(quiet)
+        }
+    }
+
+    // MARK: - Countdowns & Lunar Reminders
+
+    private func refreshCountdowns(now: Date = Date()) {
+        countdownsDay = Calendar.current.startOfDay(for: now)
+        let lunar = LunarReminderPlanner.countdowns(for: preferences.lunarAnniversaries, from: now)
+        countdownItems = (countdownStore.allCountdowns(from: now) + lunar).sorted { $0.targetDate < $1.targetDate }
+    }
+
+    private func startDailyChecks() {
+        refreshCountdowns()
+        dailyCheckTask?.cancel()
+        dailyCheckTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30), tolerance: .seconds(15))
+                guard !Task.isCancelled, let self else { break }
+                let now = Date()
+                if self.countdownsDay != Calendar.current.startOfDay(for: now) {
+                    self.refreshCountdowns(now: now)
+                }
+                self.showDueLunarReminder(now: now)
+            }
+        }
+    }
+
+    /// Shows the next unseen reminder of the day, once somebody is at the Mac to read it.
+    func showDueLunarReminder(now: Date, secondsSinceInput: TimeInterval? = nil) {
+        guard preferences.remindLunarFirstAndFifteenth || !preferences.lunarAnniversaries.isEmpty,
+              Calendar.current.component(.hour, from: now) >= preferences.lunarReminderHour,
+              phase == .idle || phase == .compact else { return }
+        let idle = secondsSinceInput ?? CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState,
+            eventType: CGEventType(rawValue: ~0) ?? .mouseMoved // kCGAnyInputEventType
+        )
+        guard idle < 60 else { return }
+
+        let due = LunarReminderPlanner.reminders(
+            on: now,
+            includeFirstAndFifteenth: preferences.remindLunarFirstAndFifteenth,
+            anniversaries: preferences.lunarAnniversaries,
+            leadDays: preferences.lunarReminderLeadDays
+        )
+        let shownKey = "com.duyhung.notchspace.lunar.shown.v1"
+        let shown = UserDefaults.standard.stringArray(forKey: shownKey) ?? []
+        guard let next = due.first(where: { !shown.contains($0.id) }) else { return }
+
+        presentHUD(
+            .customToast(
+                title: next.title,
+                subtitle: next.subtitle,
+                symbolName: "moon.stars.fill",
+                accentColor: IslandColor(red: 1.0, green: 0.82, blue: 0.2)
+            ),
+            duration: 12,
+            isReminder: true
+        )
+        guard case .transientHUD = phase else { return }
+        // Only today's ids matter, so the list never grows
+        let today = Set(due.map(\.id))
+        UserDefaults.standard.set(shown.filter(today.contains) + [next.id], forKey: shownKey)
     }
 
     private func syncActivitiesState() {
@@ -797,6 +895,26 @@ public final class IslandCoordinator {
             } else {
                 clipboardService.stop()
             }
+        }
+        if preferences.saveClipboardHistory != old.saveClipboardHistory {
+            clipboardService.setPersistence(enabled: preferences.saveClipboardHistory)
+        }
+        if preferences.linkFocusWithTimer != old.linkFocusWithTimer {
+            syncFocusWithTimer()
+        }
+        if preferences.lunarAnniversaries != old.lunarAnniversaries {
+            refreshCountdowns()
+        }
+        if preferences.openHotKey != old.openHotKey {
+            onHotKeyChanged?()
+        }
+        if preferences.languageHotKey != old.languageHotKey
+            || preferences.enableTextShortcuts != old.enableTextShortcuts
+            || preferences.textShortcuts != old.textShortcuts {
+            vietnameseIMEService.updateShortcuts(from: preferences)
+        }
+        if preferences.defaultTab != old.defaultTab, !machineState.phase.isInteractive, let tab = preferences.openingTab {
+            machineState.selectedTab = tab
         }
         if preferences.enableScreenshotTray != old.enableScreenshotTray {
             if preferences.enableScreenshotTray {

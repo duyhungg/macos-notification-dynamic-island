@@ -8,7 +8,7 @@ import Foundation
 ///
 /// Highlights:
 /// - Zero underline (`markedText`-free) precomposed NFC Unicode output
-/// - `Ctrl + Space` (`⌃Space`) instant `VN ↔ EN` toggle (intercepted in tap + Carbon hotkey fallback)
+/// - Configurable shortcut (`⌃Space` by default) for instant `VN ↔ EN` toggle (intercepted in tap + Carbon hotkey fallback)
 /// - OpenKey-style `U+202F` autocomplete selection fix for Chrome, Edge, Safari, Arc, Brave & Spotlight
 /// - Micro-paced synthetic key delivery preventing out-of-order characters in Electron apps (Zalo, Slack, VS Code)
 /// - Smart Per-App `VN / EN` memory (defaults Terminal & IDEs to `EN`, chat/browsers/docs to `VN`)
@@ -29,6 +29,8 @@ public final class VietnameseIMEService {
     private nonisolated(unsafe) var tapEnabledFlag: Bool = true
     private nonisolated(unsafe) var vietnameseActiveFlag: Bool = true
     private nonisolated(unsafe) var fixAutocompleteFlag: Bool = true
+    private nonisolated(unsafe) var toggleHotKey = HotKeyCombo.controlSpace
+    private nonisolated(unsafe) var toggleHotKeySuspended = false
     private nonisolated(unsafe) var frontmostBundleID: String = ""
     private nonisolated(unsafe) var swallowedKeyCodes: Set<CGKeyCode> = []
     private nonisolated(unsafe) var lastReplacementTimestampNs: UInt64 = 0
@@ -36,7 +38,7 @@ public final class VietnameseIMEService {
     private nonisolated(unsafe) var eventTap: CFMachPort?
     private nonisolated(unsafe) var tapRunLoop: CFRunLoop?
     private var tapThread: Thread?
-    private var ctrlSpaceHotKeyRef: EventHotKeyRef?
+    private var languageHotKeyRef: EventHotKeyRef?
     private var hotKeyHandlerRef: EventHandlerRef?
     private var appSwitchObserver: NSObjectProtocol?
     private var permissionPollTask: Task<Void, Never>?
@@ -45,6 +47,7 @@ public final class VietnameseIMEService {
     private var perAppModes: [String: Bool] = [:]
     private let perAppStorageKey = "com.duyhung.notchspace.telex.perapp.v1"
 
+    private nonisolated static let ownBundleID = Bundle.main.bundleIdentifier
     private nonisolated static let syntheticEventTag: Int64 = 0x4E53_5458 // 'NSTX'
     private nonisolated static let backspaceKeyCode: CGKeyCode = 51       // kVK_Delete
     /// Valid 7-bit printable macOS keycode (`kVK_ISO_Section = 10`) absent on ANSI keyboards:
@@ -91,6 +94,7 @@ public final class VietnameseIMEService {
 
     public func configure(from prefs: PreferencesSnapshot) {
         isEnabled = prefs.enableBuiltInTelex
+        updateShortcuts(from: prefs)
         smartPerAppEnabled = prefs.telexSmartPerApp
 
         lock.lock()
@@ -117,10 +121,37 @@ public final class VietnameseIMEService {
         }
     }
 
+    /// Applies the abbreviation list and the language shortcut without touching the current typing mode.
+    public func updateShortcuts(from prefs: PreferencesSnapshot) {
+        let table = prefs.enableTextShortcuts ? TextShortcut.table(from: prefs.textShortcuts) : [:]
+        lock.lock()
+        engine.shortcuts = table
+        let hotKeyChanged = toggleHotKey != prefs.languageHotKey
+        toggleHotKey = prefs.languageHotKey
+        lock.unlock()
+
+        if hotKeyChanged, languageHotKeyRef != nil {
+            unregisterLanguageHotKeyFallback()
+            registerLanguageHotKeyFallbackIfNeeded()
+        }
+    }
+
+    /// Lets Settings record a new shortcut without triggering the current one.
+    public func setHotKeySuspended(_ suspended: Bool) {
+        lock.lock()
+        toggleHotKeySuspended = suspended
+        lock.unlock()
+        if suspended {
+            unregisterLanguageHotKeyFallback()
+        } else if isEnabled {
+            registerLanguageHotKeyFallbackIfNeeded()
+        }
+    }
+
     public func start() {
         updateFrontmostBundle(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
         registerAppSwitchObserverIfNeeded()
-        registerCtrlSpaceFallbackHotkeyIfNeeded()
+        registerLanguageHotKeyFallbackIfNeeded()
 
         if installEventTapIfPossible() {
             stopPermissionPoll()
@@ -135,7 +166,7 @@ public final class VietnameseIMEService {
     public func stop() {
         stopPermissionPoll()
         teardownEventTap()
-        unregisterCtrlSpaceFallbackHotkey()
+        unregisterLanguageHotKeyFallback()
         if let obs = appSwitchObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             appSwitchObserver = nil
@@ -305,8 +336,8 @@ public final class VietnameseIMEService {
         self.tapThread = thread
 
         self.isTapActive = true
-        // Once the tap is active, it intercepts Ctrl+Space directly, so unload Carbon fallback to avoid double-fire
-        unregisterCtrlSpaceFallbackHotkey()
+        // Once the tap is active, it intercepts the language shortcut directly, so unload Carbon fallback to avoid double-fire
+        unregisterLanguageHotKeyFallback()
         return true
     }
 
@@ -351,10 +382,13 @@ public final class VietnameseIMEService {
         permissionPollTask = nil
     }
 
-    // MARK: - Carbon Fallback Hotkey for Ctrl + Space (before Accessibility is granted)
+    // MARK: - Carbon Fallback for the Language Shortcut (before Accessibility is granted)
 
-    private func registerCtrlSpaceFallbackHotkeyIfNeeded() {
-        guard eventTap == nil, ctrlSpaceHotKeyRef == nil else { return }
+    private func registerLanguageHotKeyFallbackIfNeeded() {
+        guard eventTap == nil, languageHotKeyRef == nil else { return }
+        lock.lock()
+        let combo = toggleHotKey
+        lock.unlock()
 
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
@@ -391,19 +425,19 @@ public final class VietnameseIMEService {
         )
 
         RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(controlKey),
+            UInt32(combo.keyCode),
+            combo.carbonModifiers,
             EventHotKeyID(signature: OSType(0x4E53_494D), id: 1), // 'NSIM'
             GetApplicationEventTarget(),
             0,
-            &ctrlSpaceHotKeyRef
+            &languageHotKeyRef
         )
     }
 
-    private func unregisterCtrlSpaceFallbackHotkey() {
-        if let ref = ctrlSpaceHotKeyRef {
+    private func unregisterLanguageHotKeyFallback() {
+        if let ref = languageHotKeyRef {
             UnregisterEventHotKey(ref)
-            ctrlSpaceHotKeyRef = nil
+            languageHotKeyRef = nil
         }
         if let handler = hotKeyHandlerRef {
             RemoveEventHandler(handler)
@@ -458,7 +492,7 @@ public final class VietnameseIMEService {
             if flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate) {
                 // Keep buffer intact for Shift/CapsLock, reset only when command/option/control shortcuts start
                 let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-                // Don't reset yet on pure Control keydown before Ctrl+Space, reset happens on keyDown anyway
+                // Don't reset yet on pure Control keydown before ⌃Space, reset happens on keyDown anyway
                 if keyCode != Int64(kVK_Control) && keyCode != Int64(kVK_RightControl) {
                     service.lock.lock()
                     service.engine.reset()
@@ -475,13 +509,18 @@ public final class VietnameseIMEService {
         let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags
 
-        // 1. Check Ctrl + Space toggle shortcut (Control held, no Command/Option/Shift)
+        // 1. Check the language toggle shortcut (exact modifiers only)
         let hasCtrl = flags.contains(.maskControl)
         let hasCmd = flags.contains(.maskCommand)
         let hasOpt = flags.contains(.maskAlternate)
         let hasShift = flags.contains(.maskShift)
 
-        if keyCode == CGKeyCode(kVK_Space) && hasCtrl && !hasCmd && !hasOpt && !hasShift {
+        let pressed = HotKeyCombo(keyCode: keyCode, control: hasCtrl, option: hasOpt, shift: hasShift, command: hasCmd)
+        service.lock.lock()
+        let isToggle = pressed == service.toggleHotKey && !service.toggleHotKeySuspended
+        service.lock.unlock()
+
+        if isToggle {
             service.lock.lock()
             let enabled = service.tapEnabledFlag
             service.engine.reset()
@@ -491,10 +530,13 @@ public final class VietnameseIMEService {
             service.lock.unlock()
 
             if enabled {
-                Task { @MainActor [weak service] in
-                    service?.toggleLanguageMode(manual: true)
+                // Holding the keys down must not flip the language back and forth
+                if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                    Task { @MainActor [weak service] in
+                        service?.toggleLanguageMode(manual: true)
+                    }
                 }
-                return nil // Swallow Ctrl+Space cleanly
+                return nil // Swallow the shortcut cleanly
             }
             return Unmanaged.passUnretained(event)
         }
@@ -526,7 +568,24 @@ public final class VietnameseIMEService {
             return Unmanaged.passUnretained(event)
         }
 
-        // 5. Navigation & boundary keys reset the word buffer
+        // 5. Space and Return finish a word: expand it first if it is one of the user's abbreviations
+        let isReturn = keyCode == CGKeyCode(kVK_Return) || keyCode == CGKeyCode(kVK_ANSI_KeypadEnter)
+        if keyCode == CGKeyCode(kVK_Space) || isReturn,
+           let (backspaces, expansion) = service.takeExpansion(before: isReturn ? "\n" : " ", keyCode: keyCode) {
+            VietnameseIMEService.postReplacement(
+                proxy: proxy,
+                backspaces: backspaces,
+                replacement: isReturn ? expansion : expansion + " ",
+                bundleID: bundleID,
+                fixAutocomplete: fixAutocomplete
+            )
+            if isReturn, let source = VietnameseIMEService.syntheticSource {
+                VietnameseIMEService.postKeyCode(keyCode, flags: flags, source: source, proxy: proxy)
+            }
+            return nil
+        }
+
+        // 6. Navigation & boundary keys reset the word buffer
         if VietnameseIMEService.isBoundaryKeyCode(keyCode) {
             service.lock.lock()
             service.engine.reset()
@@ -534,9 +593,21 @@ public final class VietnameseIMEService {
             return Unmanaged.passUnretained(event)
         }
 
-        // 6. Extract the typed Unicode character from the CGEvent
+        // 7. Extract the typed Unicode character from the CGEvent
         guard let typedChar = VietnameseIMEService.extractCharacter(from: event) else {
             return Unmanaged.passUnretained(event)
+        }
+
+        if !typedChar.isLetter,
+           let (backspaces, expansion) = service.takeExpansion(before: typedChar, keyCode: keyCode) {
+            VietnameseIMEService.postReplacement(
+                proxy: proxy,
+                backspaces: backspaces,
+                replacement: expansion + String(typedChar),
+                bundleID: bundleID,
+                fixAutocomplete: fixAutocomplete
+            )
+            return nil
         }
 
         let nowNs = DispatchTime.now().uptimeNanoseconds
@@ -583,6 +654,19 @@ public final class VietnameseIMEService {
         }
     }
 
+    /// Finishes the current word as an abbreviation, if it is one, and marks the key as handled.
+    private nonisolated func takeExpansion(before boundary: Character, keyCode: CGKeyCode) -> (Int, String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        // Not in our own Settings window, where the abbreviations themselves are typed
+        guard frontmostBundleID != Self.ownBundleID,
+              case .replace(let backspaces, let expansion)? = engine.expandShortcut(before: boundary) else { return nil }
+        _ = engine.processKey(boundary)
+        swallowedKeyCodes.insert(keyCode)
+        lastReplacementTimestampNs = DispatchTime.now().uptimeNanoseconds
+        return (backspaces, expansion)
+    }
+
     // MARK: - Atomic Synthetic Key Synthesis (Rollover & Electron Safe)
 
     private nonisolated static func postReplacement(
@@ -613,19 +697,22 @@ public final class VietnameseIMEService {
         if !replacement.isEmpty {
             // Deliver up to 16 UTF-16 code units atomically in a single CGEvent so multi-char
             // replacements like "ửa" or "ào" commit via one atomic insertText:/ImeCommitText call.
-            let utf16 = Array(replacement.utf16)
-            let chunkSize = 16
-            var offset = 0
-            while offset < utf16.count {
-                let end = min(offset + chunkSize, utf16.count)
-                postUnicodeChunk(Array(utf16[offset..<end]), source: src, proxy: proxy)
-                offset = end
+            // Longer text is split between characters, never inside an emoji.
+            var chunk: [UniChar] = []
+            for character in replacement {
+                if !chunk.isEmpty, chunk.count + character.utf16.count > 16 {
+                    postUnicodeChunk(chunk, source: src, proxy: proxy)
+                    chunk = []
+                }
+                chunk += character.utf16
             }
+            postUnicodeChunk(chunk, source: src, proxy: proxy)
         }
     }
 
     private nonisolated static func postKeyCode(
         _ keyCode: CGKeyCode,
+        flags: CGEventFlags = [],
         source: CGEventSource,
         proxy: CGEventTapProxy
     ) {
@@ -633,8 +720,8 @@ public final class VietnameseIMEService {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return
         }
-        down.flags = []
-        up.flags = []
+        down.flags = flags
+        up.flags = flags
         down.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
         up.setIntegerValueField(.keyboardEventAutorepeat, value: 0)
         down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)

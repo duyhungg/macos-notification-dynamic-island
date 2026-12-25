@@ -1,6 +1,7 @@
 import Darwin
 import DynamicNotiCore
 import Foundation
+import Security
 
 /// App-side IPC client & installer for the privileged `DynamicNotiFanHelper` LaunchDaemon.
 /// Communicates over `/var/run/com.duyhung.dynamicnoti.fanhelper.sock` and maintains a 5s heartbeat
@@ -67,6 +68,8 @@ public final class FanControlService {
                     self.isHelperInstalled = false
                     self.activeMode = .auto
                     self.thermalFailsafeActive = false
+                    // The helper is there but refuses this build of the app
+                    self.statusMessage = response?.message
                     self.syncHeartbeatLoop()
                 }
                 self.onStateChanged?()
@@ -302,6 +305,9 @@ public final class FanControlService {
         let dst = FanControlConstants.helperInstallPath
         let plist = FanControlConstants.launchDaemonPlistPath
         let label = FanControlConstants.helperLabel
+        guard let requirement = ownCodeRequirement() else {
+            return (false, "Notch Space is not signed, so the helper could not verify it.")
+        }
 
         let plistXML = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -313,6 +319,8 @@ public final class FanControlService {
             <key>ProgramArguments</key>
             <array>
                 <string>\(dst)</string>
+                <string>--client-requirement</string>
+                <string>\(xmlEscape(requirement))</string>
             </array>
             <key>RunAtLoad</key>
             <true/>
@@ -348,6 +356,26 @@ public final class FanControlService {
         """
 
         return runAppleScriptAdmin(shellScript)
+    }
+
+    /// The requirement that identifies this app to the helper. With a stable signing certificate it
+    /// stays the same across builds; with ad-hoc signing it only matches this exact build.
+    private nonisolated static func ownCodeRequirement() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var requirement: SecRequirement?
+        var text: CFString?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopyDesignatedRequirement(staticCode, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyString(requirement, [], &text) == errSecSuccess else { return nil }
+        return text as String?
+    }
+
+    private nonisolated static func xmlEscape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     private nonisolated static func runPrivilegedUninstall() -> (ok: Bool, error: String?) {

@@ -20,7 +20,7 @@ public struct SystemMonitorWidget: View {
                 keepAwakeControl
 
                 Button {
-                    coordinator.keepAwakeService.toggleQuietFocus()
+                    coordinator.toggleQuietFocus()
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: coordinator.isQuietFocusActive ? "moon.fill" : "moon")

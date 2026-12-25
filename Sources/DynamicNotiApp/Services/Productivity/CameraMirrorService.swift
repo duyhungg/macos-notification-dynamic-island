@@ -230,6 +230,21 @@ public final class CameraMirrorService {
         Self.stopMovieRecordingOffActor(movieOutput: movieOutput, queue: sessionQueue)
     }
 
+    public var hasUnfinishedRecording: Bool { isRecording || isStartingRecording }
+
+    /// Stops recording and waits until the video file is complete, for use before quitting.
+    public func finishRecording(timeout: TimeInterval = 10) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        var didRequestStop = false
+        while hasUnfinishedRecording, Date() < deadline {
+            if isRecording, !didRequestStop {
+                didRequestStop = true
+                stopRecording()
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
     public func openCapturesFolder() {
         NSWorkspace.shared.open(Self.capturesDirectory)
     }

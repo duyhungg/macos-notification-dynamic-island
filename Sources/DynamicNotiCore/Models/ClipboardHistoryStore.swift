@@ -14,6 +14,8 @@ public struct ClipboardEntry: Sendable, Equatable, Identifiable {
     public var dedupKey: String
     public var isPinned: Bool
     public var copiedAt: Date
+    /// Small preview for images, so lists never decode the full-size original.
+    public var thumbnail: Data?
 
     public init(
         id: UUID = UUID(),
@@ -21,7 +23,8 @@ public struct ClipboardEntry: Sendable, Equatable, Identifiable {
         previewText: String,
         dedupKey: String,
         isPinned: Bool = false,
-        copiedAt: Date = Date()
+        copiedAt: Date = Date(),
+        thumbnail: Data? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -29,6 +32,12 @@ public struct ClipboardEntry: Sendable, Equatable, Identifiable {
         self.dedupKey = dedupKey
         self.isPinned = isPinned
         self.copiedAt = copiedAt
+        self.thumbnail = thumbnail
+    }
+
+    var imageByteCount: Int {
+        if case .image(let data, _, _) = kind { return data.count }
+        return 0
     }
 }
 
@@ -36,10 +45,20 @@ public struct ClipboardEntry: Sendable, Equatable, Identifiable {
 /// pinning, search filtering, and bounded unpinned capacity.
 public struct ClipboardHistoryStore: Sendable, Equatable {
     public let maxUnpinnedItems: Int
+    /// Images are kept at full quality, so older ones make room once they add up to this much.
+    public let maxUnpinnedImageBytes: Int
     public private(set) var entries: [ClipboardEntry] = []
 
-    public init(maxUnpinnedItems: Int = 20) {
+    public init(maxUnpinnedItems: Int = 20, maxUnpinnedImageBytes: Int = 150_000_000) {
         self.maxUnpinnedItems = max(1, maxUnpinnedItems)
+        self.maxUnpinnedImageBytes = maxUnpinnedImageBytes
+    }
+
+    /// Adds entries saved by an earlier launch; anything copied since then wins over its saved duplicate.
+    public mutating func restore(_ saved: [ClipboardEntry]) {
+        let known = Set(entries.map(\.dedupKey))
+        entries += saved.filter { !known.contains($0.dedupKey) }
+        sortAndTrim()
     }
 
     public mutating func record(_ entry: ClipboardEntry) {
@@ -80,7 +99,13 @@ public struct ClipboardHistoryStore: Sendable, Equatable {
     private mutating func sortAndTrim() {
         let pinned = entries.filter(\.isPinned).sorted { $0.copiedAt > $1.copiedAt }
         let unpinned = entries.filter { !$0.isPinned }.sorted { $0.copiedAt > $1.copiedAt }
-        entries = pinned + Array(unpinned.prefix(maxUnpinnedItems))
+        var imageBytes = 0
+        let kept = unpinned.prefix(maxUnpinnedItems).enumerated().filter { index, entry in
+            imageBytes += entry.imageByteCount
+            // The newest copy always stays, however large it is
+            return index == 0 || entry.imageByteCount == 0 || imageBytes <= maxUnpinnedImageBytes
+        }
+        entries = pinned + kept.map(\.element)
     }
 
     /// Detects whether a plain copied string is a URL or a hex color (`#RRGGBB` / `RRGGBB`).

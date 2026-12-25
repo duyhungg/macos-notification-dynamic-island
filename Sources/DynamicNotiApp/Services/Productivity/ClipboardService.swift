@@ -12,6 +12,10 @@ public final class ClipboardService {
 
     public private(set) var store = ClipboardHistoryStore(maxUnpinnedItems: 20)
     public private(set) var isPaused = false
+    private let persistence = ClipboardPersistence()
+    private var isSavingEnabled = false
+    private var hasLoadedSavedEntries = false
+    private var saveTask: Task<Void, Never>?
 
     private var pollTask: Task<Void, Never>?
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
@@ -44,6 +48,48 @@ public final class ClipboardService {
         pollTask = nil
     }
 
+    // MARK: - Saving Between Launches
+
+    /// Turning this off also deletes what was already saved.
+    public func setPersistence(enabled: Bool) {
+        isSavingEnabled = enabled
+        guard enabled else {
+            saveTask?.cancel()
+            persistence.deleteAll()
+            return
+        }
+        guard !hasLoadedSavedEntries else {
+            persistence.save(store.entries)
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let saved = await self?.persistence.load(), let self, self.isSavingEnabled else { return }
+            self.hasLoadedSavedEntries = true
+            self.store.restore(saved)
+            self.entriesDidChange()
+        }
+    }
+
+    /// Writes pending changes before the app quits.
+    public func flush() {
+        saveTask?.cancel()
+        if isSavingEnabled, hasLoadedSavedEntries {
+            persistence.save(store.entries)
+        }
+        persistence.waitUntilSaved()
+    }
+
+    private func entriesDidChange() {
+        onEntriesChanged?(store.entries)
+        guard isSavingEnabled, hasLoadedSavedEntries else { return }
+        saveTask?.cancel()
+        saveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.persistence.save(self.store.entries)
+        }
+    }
+
     public func setPaused(_ paused: Bool) {
         isPaused = paused
         if !paused {
@@ -60,11 +106,8 @@ public final class ClipboardService {
         case .text(let str), .url(let str), .colorHex(let str, _):
             pb.setString(str, forType: .string)
         case .image(let data, _, _):
-            if let image = NSImage(data: data) {
-                pb.writeObjects([image])
-            } else {
-                pb.setData(data, forType: .png)
-            }
+            // The untouched original; macOS converts it for apps that ask for another image format
+            pb.setData(data, forType: .png)
         }
 
         // Prevent re-recording our own restore as a brand new copy
@@ -73,22 +116,22 @@ public final class ClipboardService {
 
     public func togglePin(id: UUID) {
         store.togglePin(id: id)
-        onEntriesChanged?(store.entries)
+        entriesDidChange()
     }
 
     public func remove(id: UUID) {
         store.remove(id: id)
-        onEntriesChanged?(store.entries)
+        entriesDidChange()
     }
 
     public func clearUnpinned() {
         store.clearUnpinned()
-        onEntriesChanged?(store.entries)
+        entriesDidChange()
     }
 
     public func clearAll() {
         store.clearAll()
-        onEntriesChanged?(store.entries)
+        entriesDidChange()
     }
 
     private func checkPasteboardIfChanged() {
@@ -103,29 +146,21 @@ public final class ClipboardService {
         }
 
         // Prefer image capture if clipboard holds raw image (e.g. Cmd+Ctrl+Shift+4 screenshot to clipboard)
-        if let types = pb.types,
-           (types.contains(.png) || types.contains(.tiff)),
-           let imgData = pb.data(forType: .png) ?? pb.data(forType: .tiff),
-           let nsImage = NSImage(data: imgData) {
-            let downsampled = DominantColorExtractor.downsampleArtwork(imgData, maxDimension: 360) ?? imgData
-            let w = Int(nsImage.size.width.rounded())
-            let h = Int(nsImage.size.height.rounded())
-            let digest = "\(downsampled.count)-\(downsampled.prefix(32).hashValue)"
-            let entry = ClipboardEntry(
-                kind: .image(downsampled, pixelWidth: max(1, w), pixelHeight: max(1, h)),
-                previewText: "Image (\(max(1, w))×\(max(1, h)))",
-                dedupKey: "img:\(digest)",
-                copiedAt: Date()
-            )
-            store.record(entry)
-            onEntriesChanged?(store.entries)
+        if let types = pb.types, types.contains(.png) || types.contains(.tiff),
+           let imageData = pb.data(forType: .png) ?? pb.data(forType: .tiff) {
+            let copiedAt = Date()
+            Task { @MainActor [weak self] in
+                guard let entry = await ClipboardImage.makeEntry(from: imageData, copiedAt: copiedAt), let self else { return }
+                self.store.record(entry)
+                self.entriesDidChange()
+            }
             return
         }
 
         if let str = pb.string(forType: .string),
            let entry = ClipboardHistoryStore.classifyText(str, copiedAt: Date()) {
             store.record(entry)
-            onEntriesChanged?(store.entries)
+            entriesDidChange()
         }
     }
 }

@@ -45,8 +45,19 @@ if [[ -f "$ROOT_DIR/scripts/generate_icon.swift" ]]; then
     swift "$ROOT_DIR/scripts/generate_icon.swift" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
-echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+# Sign with the certificate from setup_signing.sh when there is one, so macOS keeps permissions between builds
+KEYCHAIN="$HOME/Library/Keychains/notchspace-signing.keychain-db"
+if [[ -f "$KEYCHAIN" ]]; then
+    echo "==> Code signing ${APP_BUNDLE} with the local certificate..."
+    PASSWORD="$(security find-generic-password -s com.duyhung.notchspace.signing -w)"
+    security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
+    IDENTITY="$(security find-certificate -c "Notch Space Local Signing" -Z "$KEYCHAIN" | awk '/SHA-1/ {print $NF}')"
+    codesign --force --deep --sign "$IDENTITY" --keychain "$KEYCHAIN" "$APP_BUNDLE"
+    security lock-keychain "$KEYCHAIN"
+else
+    echo "==> Ad-hoc code signing ${APP_BUNDLE} (run scripts/setup_signing.sh to keep permissions between builds)..."
+    codesign --force --deep --sign - "$APP_BUNDLE"
+fi
 
 echo "==> Verifying signature..."
 codesign --verify --verbose=2 "$APP_BUNDLE"

@@ -53,6 +53,8 @@ public struct VietnameseTelexEngine: Sendable {
 
     public var modernTonePlacement: Bool
     public var autoRestoreEnglish: Bool
+    /// Lowercased abbreviation → expansion, from `TextShortcut.table(from:)`.
+    public var shortcuts: [String: String] = [:]
 
     private var rawKeys: [Character] = []
     private var slots: [LetterSlot] = []
@@ -61,6 +63,8 @@ public struct VietnameseTelexEngine: Sendable {
     private var lastTransform: LastTransform = .none
     /// Number of trailing slots that merely repeat the final letter of an already accented syllable (`hừm` + `mm` → 2).
     private var stretchCount: Int = 0
+    /// True when the current word continues earlier text ("a.ko", "8ko"), so it must not expand as an abbreviation.
+    private var continuesEarlierText = false
     public private(set) var displayedText: String = ""
 
     public init(modernTonePlacement: Bool = true, autoRestoreEnglish: Bool = true) {
@@ -80,19 +84,24 @@ public struct VietnameseTelexEngine: Sendable {
         escapedToRaw = false
         lastTransform = .none
         stretchCount = 0
+        continuesEarlierText = false
         displayedText = ""
     }
 
     /// Updates internal word state when the user presses Backspace, letting the native OS Backspace pass through.
     public mutating func processBackspace() -> TelexKeyAction {
         guard !displayedText.isEmpty else {
+            // Deleting back into text this engine no longer tracks
             reset()
+            continuesEarlierText = true
             return .passThrough
         }
 
         let shortened = String(displayedText.dropLast())
         if shortened.isEmpty {
+            let wasContinuing = continuesEarlierText
             reset()
+            continuesEarlierText = wasContinuing
             return .passThrough
         }
 
@@ -110,6 +119,7 @@ public struct VietnameseTelexEngine: Sendable {
         guard ch.isASCII, ch.isLetter else {
             // Non-letter punctuation/space/number ends the current word cleanly
             reset()
+            continuesEarlierText = ch == "." || Self.joinsWords(ch)
             return .passThrough
         }
 
@@ -226,6 +236,27 @@ public struct VietnameseTelexEngine: Sendable {
         return Self.computeDiffAction(old: oldDisplayed, new: newDisplayed, typedChar: ch)
     }
 
+    /// Expands the word before `boundary` if it is one of the user's abbreviations.
+    /// The replacement excludes the boundary character itself, which the caller still has to deliver.
+    public mutating func expandShortcut(before boundary: Character) -> TelexKeyAction? {
+        guard !shortcuts.isEmpty, !displayedText.isEmpty, !continuesEarlierText,
+              !Self.joinsWords(boundary), !"[]{}".contains(boundary) else { return nil } // brackets type "ư" and "ơ"
+        // "us" shows as "ú" in Telex, so also look up the keys that were actually pressed
+        let typed = String(rawKeys)
+        guard let expansion = shortcuts[displayedText.lowercased()] ?? shortcuts[typed.lowercased()] else { return nil }
+        let action = TelexKeyAction.replace(
+            backspaces: displayedText.count,
+            replacement: TextShortcut.matchCase(of: typed, in: expansion)
+        )
+        reset()
+        return action
+    }
+
+    /// Characters that glue words together in addresses, numbers and identifiers.
+    private static func joinsWords(_ ch: Character) -> Bool {
+        ch.isNumber || "@#_-/\\&=+%$~".contains(ch)
+    }
+
     /// Convenience helper for batch-testing whole strings (spaces reset word boundaries).
     public mutating func processSequence(_ text: String) -> String {
         var screen = ""
@@ -234,6 +265,10 @@ public struct VietnameseTelexEngine: Sendable {
                 _ = processBackspace()
                 if !screen.isEmpty { screen.removeLast() }
                 continue
+            }
+            if !ch.isLetter, case .replace(let backspaces, let replacement)? = expandShortcut(before: ch) {
+                screen.removeLast(min(backspaces, screen.count))
+                screen.append(contentsOf: replacement)
             }
             let action = processKey(ch)
             switch action {

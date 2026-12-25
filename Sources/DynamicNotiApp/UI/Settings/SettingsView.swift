@@ -18,6 +18,7 @@ public struct SettingsView: View {
         case tabs = "Island Tabs"
         case alerts = "Alerts"
         case typing = "Vietnamese"
+        case lunar = "Lunar Dates"
         case fans = "Fans"
         case permissions = "Permissions"
         case automation = "Automation"
@@ -30,6 +31,7 @@ public struct SettingsView: View {
             case .tabs: return "square.grid.2x2"
             case .alerts: return "bell.badge"
             case .typing: return "keyboard"
+            case .lunar: return "moon.stars"
             case .fans: return "fanblades"
             case .permissions: return "lock.shield"
             case .automation: return "terminal"
@@ -143,6 +145,7 @@ public struct SettingsView: View {
         case .tabs: tabsPage
         case .alerts: alertsPage
         case .typing: typingPage
+        case .lunar: LunarDatesPage(coordinator: coordinator)
         case .fans: fansPage
         case .permissions: permissionsPage
         case .automation: automationPage
@@ -187,7 +190,20 @@ public struct SettingsView: View {
                 }
             }
 
-            LabeledContent("Open or close from any app") { keyCap("⌥ Space") }
+            LabeledContent {
+                HotKeyRecorder(
+                    coordinator: coordinator,
+                    combo: $coordinator.preferences.openHotKey,
+                    taken: coordinator.preferences.languageHotKey,
+                    defaultCombo: .optionSpace
+                )
+            } label: {
+                if coordinator.isOpenHotKeyUnavailable {
+                    titleAndDetail("Open or close from any app", "Another app uses this shortcut. Choose a different one.")
+                } else {
+                    Text("Open or close from any app")
+                }
+            }
             LabeledContent("Close") { keyCap("Esc") }
         }
 
@@ -209,37 +225,105 @@ public struct SettingsView: View {
 
     @ViewBuilder
     private var tabsPage: some View {
+        let prefs = coordinator.preferences
         Section {
-            tabToggle(.media, "Control Music, Spotify and YouTube", $coordinator.preferences.enableMediaModule)
-            if coordinator.preferences.enableMediaModule {
-                Toggle("Synced lyrics", isOn: $coordinator.preferences.enableLiveLyrics)
-                    .padding(.leading, 34)
+            Picker("When the island opens, show", selection: $coordinator.preferences.defaultTab) {
+                Text("Last used tab").tag(IslandTab?.none)
+                ForEach(prefs.enabledTabs) { tab in
+                    Text(tab.title).tag(IslandTab?.some(tab))
+                }
             }
-            tabToggle(.timer, "Countdown, Pomodoro and stopwatch", $coordinator.preferences.enableTimerModule)
-            if coordinator.preferences.enableTimerModule {
-                Toggle("Silence alerts during a 25-minute focus timer", isOn: $coordinator.preferences.linkFocusWithTimer)
+        }
+
+        Section {
+            ForEach(prefs.orderedTabs) { tab in
+                tabRow(tab)
+                if tab == .media, prefs.enableMediaModule {
+                    Toggle("Synced lyrics", isOn: $coordinator.preferences.enableLiveLyrics)
+                        .padding(.leading, 34)
+                }
+                if tab == .timer, prefs.enableTimerModule {
+                    Toggle("Quiet Focus during a 25-minute focus timer", isOn: $coordinator.preferences.linkFocusWithTimer)
+                        .padding(.leading, 34)
+                }
+                if tab == .clipboard, prefs.enableClipboardHistory {
+                    toggle(
+                        "Keep history after quitting",
+                        "Saved only on this Mac. Turning this off deletes the saved copy.",
+                        $coordinator.preferences.saveClipboardHistory
+                    )
                     .padding(.leading, 34)
+                }
             }
-            tabToggle(.shelf, "Hold files while you switch apps, or AirDrop them", $coordinator.preferences.enableFileShelf)
-            tabToggle(.clipboard, "Find and reuse things you copied", $coordinator.preferences.enableClipboardHistory)
-            tabToggle(.notes, "A scratchpad that saves itself", $coordinator.preferences.enableQuickNotes)
-            tabToggle(.calendar, "Meetings, lunar date and countdowns", $coordinator.preferences.enableCalendarModule)
-            tabToggle(.mirror, "Check your camera, take photos and videos", $coordinator.preferences.enableCameraMirror)
-            tabToggle(.system, "CPU, memory, temperature and Keep Awake", $coordinator.preferences.enableSystemMonitorTab)
+        } header: {
+            Text("Tabs")
         } footer: {
-            footnote("Turn off tabs you don't use to make the others easier to reach.")
+            footnote("Use the arrows to change the order. Turn off tabs you don't use to make the others easier to reach.")
         }
     }
 
-    private func tabToggle(_ tab: IslandTab, _ detail: String, _ isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            HStack(spacing: 10) {
-                Image(systemName: tab.symbolName)
-                    .font(.system(size: 14))
-                    .foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
-                    .frame(width: 24)
-                titleAndDetail(tab.title, detail)
+    private func tabRow(_ tab: IslandTab) -> some View {
+        let isOn = enabledBinding(tab)
+        let tabs = coordinator.preferences.orderedTabs
+        return HStack(spacing: 10) {
+            Image(systemName: tab.symbolName)
+                .font(.system(size: 14))
+                .foregroundStyle(isOn.wrappedValue ? Color.accentColor : Color.secondary)
+                .frame(width: 24)
+            titleAndDetail(tab.title, tabDetail(tab))
+            Spacer()
+            HStack(spacing: 2) {
+                moveButton(tab, "chevron.up", "Move \(tab.title) up", by: -1, isDisabled: tab == tabs.first)
+                moveButton(tab, "chevron.down", "Move \(tab.title) down", by: 1, isDisabled: tab == tabs.last)
             }
+            Toggle(tab.title, isOn: isOn)
+                .labelsHidden()
+        }
+    }
+
+    private func moveButton(
+        _ tab: IslandTab,
+        _ symbol: String,
+        _ label: String,
+        by offset: Int,
+        isDisabled: Bool
+    ) -> some View {
+        Button {
+            coordinator.preferences.moveTab(tab, by: offset)
+        } label: {
+            Image(systemName: symbol)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(isDisabled)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    private func enabledBinding(_ tab: IslandTab) -> Binding<Bool> {
+        switch tab {
+        case .media: return $coordinator.preferences.enableMediaModule
+        case .timer: return $coordinator.preferences.enableTimerModule
+        case .shelf: return $coordinator.preferences.enableFileShelf
+        case .clipboard: return $coordinator.preferences.enableClipboardHistory
+        case .notes: return $coordinator.preferences.enableQuickNotes
+        case .calendar: return $coordinator.preferences.enableCalendarModule
+        case .mirror: return $coordinator.preferences.enableCameraMirror
+        case .system: return $coordinator.preferences.enableSystemMonitorTab
+        }
+    }
+
+    private func tabDetail(_ tab: IslandTab) -> String {
+        switch tab {
+        case .media: return "Control Music, Spotify and YouTube"
+        case .timer: return "Countdown, Pomodoro and stopwatch"
+        case .shelf: return "Hold files while you switch apps, or AirDrop them"
+        case .clipboard: return "Find and reuse things you copied"
+        case .notes: return "A scratchpad that saves itself"
+        case .calendar: return "Meetings, lunar date and countdowns"
+        case .mirror: return "Check your camera, take photos and videos"
+        case .system: return "CPU, memory, temperature and Keep Awake"
         }
     }
 
@@ -303,11 +387,20 @@ public struct SettingsView: View {
                 } else {
                     accessibilityRow(detail: "Telex cannot type until you allow this.")
                 }
-                LabeledContent("Switch language from any app") { keyCap("⌃ Space") }
+                LabeledContent("Switch language from any app") {
+                    HotKeyRecorder(
+                        coordinator: coordinator,
+                        combo: $coordinator.preferences.languageHotKey,
+                        taken: coordinator.preferences.openHotKey,
+                        defaultCombo: .controlSpace
+                    )
+                }
             }
         }
 
         if coordinator.preferences.enableBuiltInTelex {
+            TextShortcutsSection(coordinator: coordinator)
+
             Section("Typing Options") {
                 toggle(
                     "Keep English words as typed",
@@ -565,6 +658,7 @@ public struct SettingsView: View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

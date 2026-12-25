@@ -24,6 +24,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
 
         let coordinator = IslandCoordinator()
         self.coordinator = coordinator
+        let openShortcut = coordinator.preferences.openHotKey.displayName
 
         coordinator.onOpenSettingsRequested = { [weak self] in
             self?.showSettingsWindow()
@@ -50,7 +51,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
             coordinator.presentHUD(
                 .customToast(
                     title: "Notch Space Ready",
-                    subtitle: "Hover notch or press ⌥Space",
+                    subtitle: "Hover notch or press \(openShortcut)",
                     symbolName: "sparkles",
                     accentColor: .accentBlue
                 ),
@@ -67,6 +68,15 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let camera = coordinator?.cameraService, camera.hasUnfinishedRecording else { return .terminateNow }
+        Task { @MainActor in
+            await camera.finishRecording()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     public func applicationWillTerminate(_ notification: Notification) {

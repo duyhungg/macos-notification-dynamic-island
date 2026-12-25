@@ -99,7 +99,7 @@ public final class KeepAwakeService {
         isQuietFocusActive = active
         onQuietFocusChanged?(active)
         if triggerShortcut {
-            runOptionalFocusShortcut(enable: active)
+            Self.runOptionalFocusShortcut(enable: active)
         }
     }
 
@@ -138,16 +138,18 @@ public final class KeepAwakeService {
         }
     }
 
-    /// Runs a user-defined macOS Shortcut named "DynamicNoti Focus On" / "DynamicNoti Focus Off" if present.
-    private func runOptionalFocusShortcut(enable: Bool) {
-        let shortcutName = enable ? "DynamicNoti Focus On" : "DynamicNoti Focus Off"
-        Task.detached(priority: .utility) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-            process.arguments = ["run", shortcutName]
-            process.standardOutput = Pipe()
-            process.standardError = Pipe()
-            try? process.run()
-        }
+    /// Runs the user's own macOS Shortcut "Notch Space Focus On" / "Notch Space Focus Off", if there is one.
+    /// Falls back to the name used by early versions. The shell outlives this app, so it also works while quitting.
+    private static func runOptionalFocusShortcut(enable: Bool) {
+        let suffix = enable ? "Focus On" : "Focus Off"
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c", #"shortcuts run "$1" || shortcuts run "$2""#, "sh", "Notch Space \(suffix)", "DynamicNoti \(suffix)"
+        ]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
     }
 }

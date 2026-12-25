@@ -32,6 +32,18 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var telexAutoRestoreEnglish: Bool
     public var telexSmartPerApp: Bool
     public var telexFixBrowserAutocomplete: Bool
+    public var saveClipboardHistory: Bool
+    public var enableTextShortcuts: Bool
+    public var textShortcuts: [TextShortcut]
+    public var remindLunarFirstAndFifteenth: Bool
+    public var lunarAnniversaries: [LunarAnniversary]
+    public var lunarReminderLeadDays: Int
+    public var lunarReminderHour: Int
+    public var openHotKey: HotKeyCombo
+    public var languageHotKey: HotKeyCombo
+    public var tabOrder: [IslandTab]
+    /// Tab shown whenever the island opens; `nil` keeps the last one used.
+    public var defaultTab: IslandTab?
 
     public init(
         isEnabled: Bool = true,
@@ -64,7 +76,18 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         telexModernTone: Bool = true,
         telexAutoRestoreEnglish: Bool = true,
         telexSmartPerApp: Bool = true,
-        telexFixBrowserAutocomplete: Bool = true
+        telexFixBrowserAutocomplete: Bool = true,
+        saveClipboardHistory: Bool = true,
+        enableTextShortcuts: Bool = true,
+        textShortcuts: [TextShortcut] = TextShortcut.starterSet,
+        remindLunarFirstAndFifteenth: Bool = false,
+        lunarAnniversaries: [LunarAnniversary] = [],
+        lunarReminderLeadDays: Int = 1,
+        lunarReminderHour: Int = 8,
+        openHotKey: HotKeyCombo = .optionSpace,
+        languageHotKey: HotKeyCombo = .controlSpace,
+        tabOrder: [IslandTab] = IslandTab.allCases,
+        defaultTab: IslandTab? = nil
     ) {
         self.isEnabled = isEnabled
         self.appearanceMode = appearanceMode
@@ -97,6 +120,17 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.telexAutoRestoreEnglish = telexAutoRestoreEnglish
         self.telexSmartPerApp = telexSmartPerApp
         self.telexFixBrowserAutocomplete = telexFixBrowserAutocomplete
+        self.saveClipboardHistory = saveClipboardHistory
+        self.enableTextShortcuts = enableTextShortcuts
+        self.textShortcuts = textShortcuts
+        self.remindLunarFirstAndFifteenth = remindLunarFirstAndFifteenth
+        self.lunarAnniversaries = lunarAnniversaries
+        self.lunarReminderLeadDays = lunarReminderLeadDays
+        self.lunarReminderHour = lunarReminderHour
+        self.openHotKey = openHotKey
+        self.languageHotKey = languageHotKey
+        self.tabOrder = tabOrder
+        self.defaultTab = defaultTab
     }
 
     // Backward-compatible decoding when loading preferences saved by v1.0
@@ -133,19 +167,56 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         telexAutoRestoreEnglish = try c.decodeIfPresent(Bool.self, forKey: .telexAutoRestoreEnglish) ?? true
         telexSmartPerApp = try c.decodeIfPresent(Bool.self, forKey: .telexSmartPerApp) ?? true
         telexFixBrowserAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .telexFixBrowserAutocomplete) ?? true
+        saveClipboardHistory = try c.decodeIfPresent(Bool.self, forKey: .saveClipboardHistory) ?? true
+        enableTextShortcuts = try c.decodeIfPresent(Bool.self, forKey: .enableTextShortcuts) ?? true
+        textShortcuts = try c.decodeIfPresent([TextShortcut].self, forKey: .textShortcuts) ?? TextShortcut.starterSet
+        remindLunarFirstAndFifteenth = try c.decodeIfPresent(Bool.self, forKey: .remindLunarFirstAndFifteenth) ?? false
+        lunarAnniversaries = try c.decodeIfPresent([LunarAnniversary].self, forKey: .lunarAnniversaries) ?? []
+        lunarReminderLeadDays = try c.decodeIfPresent(Int.self, forKey: .lunarReminderLeadDays) ?? 1
+        lunarReminderHour = try c.decodeIfPresent(Int.self, forKey: .lunarReminderHour) ?? 8
+        openHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .openHotKey) ?? .optionSpace
+        languageHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .languageHotKey) ?? .controlSpace
+        tabOrder = try c.decodeIfPresent([IslandTab].self, forKey: .tabOrder) ?? IslandTab.allCases
+        defaultTab = try c.decodeIfPresent(IslandTab.self, forKey: .defaultTab)
     }
 
     public var enabledTabs: [IslandTab] {
-        var tabs: [IslandTab] = []
-        if enableMediaModule { tabs.append(.media) }
-        if enableTimerModule { tabs.append(.timer) }
-        if enableFileShelf { tabs.append(.shelf) }
-        if enableClipboardHistory { tabs.append(.clipboard) }
-        if enableQuickNotes { tabs.append(.notes) }
-        if enableCalendarModule { tabs.append(.calendar) }
-        if enableCameraMirror { tabs.append(.mirror) }
-        if enableSystemMonitorTab { tabs.append(.system) }
+        let tabs = orderedTabs.filter(isTabEnabled)
         return tabs.isEmpty ? [.media] : tabs
+    }
+
+    /// Every tab in the user's order; tabs missing from a saved order go last.
+    public var orderedTabs: [IslandTab] {
+        var tabs: [IslandTab] = []
+        for tab in tabOrder + IslandTab.allCases where !tabs.contains(tab) {
+            tabs.append(tab)
+        }
+        return tabs
+    }
+
+    public mutating func moveTab(_ tab: IslandTab, by offset: Int) {
+        var tabs = orderedTabs
+        guard let index = tabs.firstIndex(of: tab), tabs.indices.contains(index + offset) else { return }
+        tabs.swapAt(index, index + offset)
+        tabOrder = tabs
+    }
+
+    /// The tab to show when the island opens, if the user chose one that is still switched on.
+    public var openingTab: IslandTab? {
+        defaultTab.flatMap { isTabEnabled($0) ? $0 : nil }
+    }
+
+    private func isTabEnabled(_ tab: IslandTab) -> Bool {
+        switch tab {
+        case .media: return enableMediaModule
+        case .timer: return enableTimerModule
+        case .shelf: return enableFileShelf
+        case .clipboard: return enableClipboardHistory
+        case .notes: return enableQuickNotes
+        case .calendar: return enableCalendarModule
+        case .mirror: return enableCameraMirror
+        case .system: return enableSystemMonitorTab
+        }
     }
 }
 

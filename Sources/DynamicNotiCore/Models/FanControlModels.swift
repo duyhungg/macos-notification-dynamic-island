@@ -8,7 +8,7 @@ public enum FanControlConstants {
     public static let watchdogTimeoutSeconds: TimeInterval = 15.0
     public static let emergencyOverheatTempC: Double = 95.0
     /// Bump whenever the helper changes: updating the app does not replace the installed root daemon.
-    public static let helperVersion = 2
+    public static let helperVersion = 3
 }
 
 public enum FanControlMode: Sendable, Equatable, Codable {

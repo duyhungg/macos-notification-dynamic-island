@@ -8,8 +8,33 @@ import Foundation
 public final class FileShelfService {
     public var onItemsChanged: (([ShelfItem]) -> Void)?
     public private(set) var items: [ShelfItem] = []
+    private let persistence = ShelfPersistence()
+    private var hasLoadedSavedItems = false
 
     public init() {}
+
+    /// Brings back the files that were on the shelf when the app last quit.
+    public func loadSavedItems() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let saved = await self.persistence.load()
+            self.hasLoadedSavedItems = true
+            let known = Set(self.items.map(\.url))
+            let restored = saved.filter { !known.contains($0.url) }
+            guard !restored.isEmpty else { return }
+            self.items = Array((self.items + restored).prefix(16))
+            self.onItemsChanged?(self.items)
+        }
+    }
+
+    public func flush() {
+        persistence.waitUntilSaved()
+    }
+
+    private func itemsDidChange() {
+        onItemsChanged?(items)
+        if hasLoadedSavedItems { persistence.save(items) }
+    }
 
     public func addFiles(_ urls: [URL]) {
         let fm = FileManager.default
@@ -30,18 +55,18 @@ public final class FileShelfService {
         }
 
         if added {
-            onItemsChanged?(items)
+            itemsDidChange()
         }
     }
 
     public func removeItem(id: UUID) {
         items.removeAll { $0.id == id }
-        onItemsChanged?(items)
+        itemsDidChange()
     }
 
     public func clearAll() {
         items.removeAll()
-        onItemsChanged?(items)
+        itemsDidChange()
     }
 
     public func openItem(_ item: ShelfItem) {

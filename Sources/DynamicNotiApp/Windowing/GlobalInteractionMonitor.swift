@@ -4,7 +4,7 @@ import DynamicNotiCore
 import Foundation
 
 /// Monitors mouse hover dwell near the notch, file drags approaching the top edge,
-/// Escape dismissal, and the global Carbon hotkey (Option + Space) with zero Accessibility requirement.
+/// Escape dismissal, and the global Carbon hotkey (⌥Space by default) with zero Accessibility requirement.
 /// Handles BOTH inactive-app state (via global monitor) and active-app state (e.g., right after
 /// granting Calendar/Camera TCC permissions or closing Settings, via tracking area + active-state poll).
 @MainActor
@@ -49,6 +49,16 @@ public final class GlobalInteractionMonitor {
     private var lastPolledLocation: NSPoint = .zero
 
     private nonisolated static let hotKeySignature = OSType(0x444E_5449) // 'DNTI'
+    /// The shortcut that opens and closes the island; `nil` while Settings records a new one.
+    public var hotKey: HotKeyCombo? = .optionSpace {
+        didSet {
+            guard hotKey != oldValue, eventHandlerRef != nil else { return }
+            unregisterGlobalHotkey()
+            registerGlobalHotkey()
+        }
+    }
+    /// False when macOS refused the shortcut, usually because another app already owns it.
+    public private(set) var isHotKeyRegistered = false
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
@@ -270,7 +280,7 @@ public final class GlobalInteractionMonitor {
         }
     }
 
-    // MARK: - Carbon Global Hotkey (Option + Space)
+    // MARK: - Carbon Global Hotkey
 
     private func registerGlobalHotkey() {
         var eventType = EventTypeSpec(
@@ -311,14 +321,16 @@ public final class GlobalInteractionMonitor {
             &eventHandlerRef
         )
 
-        RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(optionKey),
+        guard let hotKey else { return }
+        let status = RegisterEventHotKey(
+            UInt32(hotKey.keyCode),
+            hotKey.carbonModifiers,
             EventHotKeyID(signature: Self.hotKeySignature, id: 1),
             GetApplicationEventTarget(),
             0,
             &hotKeyRef
         )
+        isHotKeyRegistered = status == noErr
     }
 
     private func unregisterGlobalHotkey() {

@@ -53,7 +53,7 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let toggleExpand = NSMenuItem(
-            title: coordinator.phase.isExpanded ? "Close Island (⌥Space)" : "Open Island (⌥Space)",
+            title: "\(coordinator.phase.isExpanded ? "Close" : "Open") Island (\(coordinator.preferences.openHotKey.displayName))",
             action: #selector(toggleIslandExpanded),
             keyEquivalent: ""
         )
@@ -87,9 +87,8 @@ public final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(enabledItem)
 
         if coordinator.preferences.enableBuiltInTelex {
-            let telexLabel = coordinator.isVietnameseInput
-                ? "Vietnamese Telex: VN (⌃Space)"
-                : "Vietnamese Telex: EN (⌃Space)"
+            let mode = coordinator.isVietnameseInput ? "VN" : "EN"
+            let telexLabel = "Vietnamese Telex: \(mode) (\(coordinator.preferences.languageHotKey.displayName))"
             let telexItem = NSMenuItem(
                 title: telexLabel,
                 action: #selector(toggleTelex),

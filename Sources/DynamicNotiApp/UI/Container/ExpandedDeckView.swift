@@ -258,7 +258,7 @@ public struct ExpandedDeckView: View {
                 .background(isVN ? Color.green : Color.white.opacity(0.10), in: Capsule())
         }
         .buttonStyle(IslandButtonStyle())
-        .help("Toggle Vietnamese Telex / English (⌃Space)")
+        .help("Toggle Vietnamese Telex / English (\(coordinator.preferences.languageHotKey.displayName))")
     }
 
     private var lockButton: some View {

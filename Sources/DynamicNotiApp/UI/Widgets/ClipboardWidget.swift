@@ -207,7 +207,7 @@ public struct ClipboardWidget: View {
             .frame(width: 24, height: 24)
 
         case .image(let data, _, _):
-            if let img = NSImage(data: data) {
+            if let img = NSImage(data: entry.thumbnail ?? data) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)

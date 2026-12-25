@@ -40,7 +40,9 @@ public final class IslandWindowController {
         } else {
             panel.orderOut(nil)
         }
+        syncHotKey()
         interactionMonitor.start()
+        coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
 
         let screenObs = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -102,7 +104,18 @@ public final class IslandWindowController {
         panel.orderOut(nil)
     }
 
+    private func syncHotKey() {
+        interactionMonitor.hotKey = coordinator.isRecordingHotKey ? nil : coordinator.preferences.openHotKey
+        if !coordinator.isRecordingHotKey {
+            coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
+        }
+    }
+
     private func wireCallbacks() {
+        coordinator.onHotKeyChanged = { [weak self] in
+            self?.syncHotKey()
+        }
+
         // Dynamic click-through hit-test rect matching the exact current pill shape
         hostingView.activeHitRectProvider = { [weak self] in
             guard let self, self.coordinator.phase.isVisible else { return .zero }
@@ -164,7 +177,7 @@ public final class IslandWindowController {
             }
         }
 
-        // Global mouse hover, drag-near-notch, Escape & Option+Space hotkey
+        // Global mouse hover, drag-near-notch, Escape & the open/close hotkey
         interactionMonitor.hoverEnabledProvider = { [weak self] in
             self?.coordinator.preferences.hoverToExpand ?? true
         }
