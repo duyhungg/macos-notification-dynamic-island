@@ -247,53 +247,6 @@ public struct CompactWingView: View {
     }
 }
 
-/// Animated equalizer bars that pause TimelineView completely when audio is paused (0% idle CPU).
-public struct EqualizerBarsView: View {
-    public let isAnimating: Bool
-    public let color: Color
-    public var barCount: Int = 4
-    public var maxHeight: CGFloat = 14
-
-    public init(isAnimating: Bool, color: Color, barCount: Int = 4, maxHeight: CGFloat = 14) {
-        self.isAnimating = isAnimating
-        self.color = color
-        self.barCount = barCount
-        self.maxHeight = maxHeight
-    }
-
-    public var body: some View {
-        if isAnimating {
-            TimelineView(.periodic(from: .now, by: 1.0 / 24.0)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                bars(time: t)
-            }
-        } else {
-            bars(time: nil)
-        }
-    }
-
-    @ViewBuilder
-    private func bars(time: TimeInterval?) -> some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<barCount, id: \.self) { index in
-                let ratio: CGFloat = {
-                    guard let t = time else { return 0.28 }
-                    let speed = 5.4 + Double(index) * 1.35
-                    let phase = Double(index) * 1.1
-                    let wave = (sin(t * speed + phase) + 1.0) * 0.5
-                    let secondary = (cos(t * (speed * 0.6) - phase) + 1.0) * 0.5
-                    return CGFloat(0.22 + 0.78 * (wave * 0.65 + secondary * 0.35))
-                }()
-
-                Capsule()
-                    .fill(color)
-                    .frame(width: 2.4, height: max(3, maxHeight * ratio))
-            }
-        }
-        .frame(height: maxHeight)
-    }
-}
-
 public struct ProgressRingView: View {
     public let progress: Double
     public let color: Color

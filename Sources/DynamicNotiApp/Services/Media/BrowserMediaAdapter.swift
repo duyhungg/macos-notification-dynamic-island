@@ -253,9 +253,13 @@ public enum BrowserMediaAdapter {
                     set maxWins to count of windows
                     if maxWins > 4 then set maxWins to 4
                     repeat with wIdx from 1 to maxWins
-                        set tabCount to count of tabs of window wIdx
-                        repeat with tIdx from 1 to tabCount
-                            set tURL to URL of tab tIdx of window wIdx
+                        -- One request for all URLs instead of one per tab
+                        set tabURLs to {}
+                        try
+                            set tabURLs to URL of tabs of window wIdx
+                        end try
+                        repeat with tIdx from 1 to count of tabURLs
+                            set tURL to (item tIdx of tabURLs) as string
                             if tURL contains "youtube.com/watch" or tURL contains "music.youtube.com/watch" or tURL contains "youtube.com/shorts/" or tURL contains "youtube.com/live/" or tURL contains "youtu.be/" then
                                 set foundWin to wIdx
                                 set foundTab to tIdx
@@ -303,9 +307,13 @@ public enum BrowserMediaAdapter {
                     set maxWins to count of windows
                     if maxWins > 4 then set maxWins to 4
                     repeat with wIdx from 1 to maxWins
-                        set tabCount to count of tabs of window wIdx
-                        repeat with tIdx from 1 to tabCount
-                            set tURL to URL of tab tIdx of window wIdx
+                        -- One request for all URLs instead of one per tab
+                        set tabURLs to {}
+                        try
+                            set tabURLs to URL of tabs of window wIdx
+                        end try
+                        repeat with tIdx from 1 to count of tabURLs
+                            set tURL to (item tIdx of tabURLs) as string
                             if tURL contains "youtube.com/watch" or tURL contains "music.youtube.com/watch" or tURL contains "youtube.com/shorts/" or tURL contains "youtube.com/live/" or tURL contains "youtu.be/" then
                                 set foundWin to wIdx
                                 set foundTab to tIdx

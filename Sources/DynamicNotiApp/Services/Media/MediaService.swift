@@ -17,6 +17,7 @@ public final class MediaService {
     private var musicObserver: NSObjectProtocol?
     private var spotifyObserver: NSObjectProtocol?
     private var appActivateObserver: NSObjectProtocol?
+    private var browserLifecycleObservers: [NSObjectProtocol] = []
     private var artworkFetchTask: Task<Void, Never>?
     private var browserWatchTask: Task<Void, Never>?
     private var lastArtworkKey: String = ""
@@ -25,6 +26,8 @@ public final class MediaService {
     private var isAudioOutputActive: Bool = false
     private var youtubeArtworkCache: [String: (Data?, IslandColor)] = [:]
     private var browserProbeInFlight = false
+    private var browserProbeRequestedAgain = false
+    private var runningBrowserIDs: Set<String> = []
 
     public init() {}
 
@@ -65,6 +68,21 @@ public final class MediaService {
             }
         }
 
+        refreshRunningBrowsers()
+        browserLifecycleObservers = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification
+        ].map { name in
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let bundleID = app?.bundleIdentifier,
+                      SupportedBrowser.all.contains(where: { $0.bundleID == bundleID }) else { return }
+                Task { @MainActor in
+                    self?.handleBrowserLaunchedOrQuit()
+                }
+            }
+        }
+
         // One-time initial snapshot for Apple Music, Spotify, or open YouTube tabs
         Task {
             let foundNative = await probeRunningPlayersOnce()
@@ -83,6 +101,8 @@ public final class MediaService {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             appActivateObserver = nil
         }
+        browserLifecycleObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+        browserLifecycleObservers = []
         artworkFetchTask?.cancel()
         browserWatchTask?.cancel()
         browserWatchTask = nil
@@ -271,57 +291,87 @@ public final class MediaService {
         }
     }
 
-    private func updateBrowserWatchLoop() {
-        let hasYouTubeTrack = currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic
-        let shouldWatch = !isNativePlayerActivelyPlaying && (isAudioOutputActive || hasYouTubeTrack)
+    /// Kept up to date by launch and quit notifications, because listing every running app is slow.
+    private func refreshRunningBrowsers() {
+        runningBrowserIDs = Set(SupportedBrowser.all.map(\.bundleID).filter {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).contains { !$0.isTerminated }
+        })
+    }
 
-        if shouldWatch {
-            guard browserWatchTask == nil else { return }
-            browserWatchTask = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 2_400_000_000)
-                    guard !Task.isCancelled, let self else { break }
-                    if self.isNativePlayerActivelyPlaying {
-                        break
-                    }
-                    await self.probeBrowsersNow()
-
-                    let stillActive = self.isAudioOutputActive
-                        || self.currentTrack?.source == .youtube
-                        || self.currentTrack?.source == .youtubeMusic
-                    if !stillActive {
-                        break
-                    }
-                }
-                self?.browserWatchTask = nil
-            }
-        } else {
-            browserWatchTask?.cancel()
-            browserWatchTask = nil
+    private func handleBrowserLaunchedOrQuit() {
+        refreshRunningBrowsers()
+        Task {
+            await probeBrowsersNow()
+            updateBrowserWatchLoop()
         }
     }
 
+    private var isShowingYouTubeTrack: Bool {
+        currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic
+    }
+
+    private var shouldWatchBrowsers: Bool {
+        !isNativePlayerActivelyPlaying && !runningBrowserIDs.isEmpty && (isAudioOutputActive || isShowingYouTubeTrack)
+    }
+
+    private var browserObservation: BrowserWatchPacing.Observation {
+        guard let snapshot = activeBrowserSnapshot else { return .nothingFound }
+        guard snapshot.isPlaying else { return .paused(isAudioActive: isAudioOutputActive) }
+        guard snapshot.hasJavaScriptAccess, snapshot.duration > 0, let track = currentTrack else {
+            return .playing(remaining: nil)
+        }
+        return .playing(remaining: track.duration - track.estimatedElapsed())
+    }
+
+    /// Restarts the watch from its shortest interval, or stops it when there is nothing to watch.
+    private func updateBrowserWatchLoop() {
+        browserWatchTask?.cancel()
+        browserWatchTask = nil
+        guard shouldWatchBrowsers else { return }
+
+        browserWatchTask = Task { @MainActor [weak self] in
+            var pacing = BrowserWatchPacing()
+            while let observation = self?.browserObservation {
+                let delay = pacing.nextDelay(after: observation)
+                try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(delay * 0.1))
+                guard !Task.isCancelled, let self, self.shouldWatchBrowsers else { return }
+                await self.probeBrowsersNow()
+                guard !Task.isCancelled else { return }
+            }
+        }
+    }
+
+    /// Runs one probe at a time. A request that arrives during a probe runs another right after it,
+    /// so a pause or a tab switch is never answered with the older state.
     private func probeBrowsersNow() async {
-        guard !browserProbeInFlight, !isNativePlayerActivelyPlaying else { return }
+        guard !browserProbeInFlight else {
+            browserProbeRequestedAgain = true
+            return
+        }
         browserProbeInFlight = true
         defer { browserProbeInFlight = false }
 
-        let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let audioActive = isAudioOutputActive
+        repeat {
+            browserProbeRequestedAgain = false
+            await probeBrowsersOnce()
+        } while browserProbeRequestedAgain
+    }
+
+    private func probeBrowsersOnce() async {
+        guard !isNativePlayerActivelyPlaying else { return }
 
         let snapshot = await BrowserMediaAdapter.probeRunningBrowsers(
-            runningBundleIDs: runningBundles,
-            frontmostBundleID: frontBundle,
-            isAudioOutputActive: audioActive
+            runningBundleIDs: runningBrowserIDs,
+            frontmostBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            isAudioOutputActive: isAudioOutputActive
         )
 
-        // Native player may have started while probing
-        guard !isNativePlayerActivelyPlaying else { return }
+        // Native player may have started while probing, and a newer request makes this answer stale
+        guard !isNativePlayerActivelyPlaying, !browserProbeRequestedAgain else { return }
 
         guard let snapshot else {
             activeBrowserSnapshot = nil
-            if currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic {
+            if isShowingYouTubeTrack {
                 currentTrack = nil
                 onTrackChanged?(nil)
             }
@@ -329,8 +379,7 @@ public final class MediaService {
         }
 
         // Only surface a paused YouTube tab if it was already active or audio is playing / JS confirmed playing
-        let alreadyShowingYouTube = currentTrack?.source == .youtube || currentTrack?.source == .youtubeMusic
-        if !snapshot.isPlaying && !alreadyShowingYouTube {
+        if !snapshot.isPlaying && !isShowingYouTubeTrack {
             activeBrowserSnapshot = snapshot
             return
         }
@@ -362,7 +411,11 @@ public final class MediaService {
             && abs((currentTrack?.duration ?? 0) - newTrack.duration) < 1.0
             && (currentTrack?.artworkData != nil) == (newTrack.artworkData != nil)
 
-        if !isSameTrack || abs((currentTrack?.estimatedElapsed() ?? 0) - newTrack.elapsed) > 2.5 {
+        // Without JavaScript access the position is unknown (always 0), so it cannot show a seek.
+        let wasSeeked = snapshot.hasJavaScriptAccess
+            && abs((currentTrack?.estimatedElapsed() ?? 0) - newTrack.elapsed) > 2.5
+
+        if !isSameTrack || wasSeeked {
             currentTrack = newTrack
             onTrackChanged?(newTrack)
         }

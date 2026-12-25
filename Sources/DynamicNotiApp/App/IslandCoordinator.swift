@@ -271,6 +271,7 @@ public final class IslandCoordinator {
         if newGeo != geometry {
             geometry = newGeo
             onGeometryUpdated?(newGeo)
+            fullscreenMonitor.evaluateNow()
         }
     }
 
@@ -416,6 +417,9 @@ public final class IslandCoordinator {
             self?.bluetoothDevices = devices
         }
 
+        fullscreenMonitor.targetDisplayID = { [weak self] in
+            self?.geometry.screen.displayID ?? CGMainDisplayID()
+        }
         fullscreenMonitor.onFullscreenChanged = { [weak self] isFullscreen in
             guard let self else { return }
             self.dispatch(.fullscreenChanged(

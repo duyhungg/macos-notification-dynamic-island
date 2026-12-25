@@ -1,13 +1,16 @@
 import AppKit
 import CoreGraphics
+import DynamicNotiCore
 import Foundation
 
-/// Detects whether the frontmost application is occupying the active screen in fullscreen mode
+/// Detects whether the frontmost application is fullscreen on the display that shows the island
 /// so DynamicNoti can hide automatically during fullscreen movies, games, or presentations.
 @MainActor
 public final class FullscreenMonitor {
     public var onFullscreenChanged: ((Bool) -> Void)?
     public private(set) var isFullscreen: Bool = false
+    /// The display that shows the island
+    public var targetDisplayID: () -> CGDirectDisplayID = { CGMainDisplayID() }
 
     private var observers: [NSObjectProtocol] = []
     private var checkTask: Task<Void, Never>?
@@ -52,7 +55,7 @@ public final class FullscreenMonitor {
     }
 
     public func evaluateNow() {
-        let detected = Self.detectFullscreenOnTargetScreen()
+        let detected = Self.detectFullscreen(on: targetDisplayID())
         if detected != isFullscreen {
             isFullscreen = detected
             onFullscreenChanged?(detected)
@@ -80,7 +83,7 @@ public final class FullscreenMonitor {
         "com.apple.SecurityAgent"
     ]
 
-    private static func detectFullscreenOnTargetScreen() -> Bool {
+    private static func detectFullscreen(on displayID: CGDirectDisplayID) -> Bool {
         guard let frontApp = NSWorkspace.shared.frontmostApplication,
               frontApp.activationPolicy == .regular,
               let bundleID = frontApp.bundleIdentifier,
@@ -97,30 +100,12 @@ public final class FullscreenMonitor {
             return false
         }
 
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return false }
-
-        for window in windowList {
-            guard let ownerPID = window[kCGWindowOwnerPID as String] as? pid_t,
-                  ownerPID == frontPID,
-                  let layer = window[kCGWindowLayer as String] as? Int,
-                  layer == 0,
-                  let boundsDict = window[kCGWindowBounds as String] as? [String: CGFloat],
-                  let width = boundsDict["Width"],
-                  let height = boundsDict["Height"] else {
-                continue
-            }
-
-            // A native macOS fullscreen window matches a display's full dimensions closely
-            for screen in screens {
-                let widthMatch = abs(width - screen.frame.width) <= 2
-                let heightMatch = abs(height - screen.frame.height) <= 2
-                if widthMatch && heightMatch {
-                    return true
-                }
-            }
+        let windows = windowList.compactMap { window -> CGRect? in
+            guard window[kCGWindowOwnerPID as String] as? pid_t == frontPID,
+                  window[kCGWindowLayer as String] as? Int == 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
+            return CGRect(dictionaryRepresentation: bounds)
         }
-
-        return false
+        return FullscreenDetection.isAnyWindow(windows, filling: CGDisplayBounds(displayID))
     }
 }

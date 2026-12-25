@@ -166,7 +166,15 @@ public struct ExpandedDeckView: View {
     }
 
     /// Single-row header used on non-notch MacBooks and external displays.
+    /// Drops the selected tab's title when the row is too narrow, instead of squeezing it to nothing.
     private var floatingHeaderBar: some View {
+        ViewThatFits(in: .horizontal) {
+            floatingHeaderBar(showsTitle: true)
+            floatingHeaderBar(showsTitle: false)
+        }
+    }
+
+    private func floatingHeaderBar(showsTitle: Bool) -> some View {
         HStack(spacing: 6) {
             HStack(spacing: 4) {
                 ForEach(coordinator.preferences.enabledTabs) { tab in
@@ -176,9 +184,11 @@ public struct ExpandedDeckView: View {
                         HStack(spacing: 4) {
                             Image(systemName: tab.symbolName)
                                 .font(.system(size: 10.5, weight: .semibold))
-                            if tab == activeTab {
+                            if tab == activeTab && showsTitle {
                                 Text(tab.title)
                                     .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                         }
                         .foregroundStyle(tab == activeTab ? Color.white : Color.white.opacity(0.55))
