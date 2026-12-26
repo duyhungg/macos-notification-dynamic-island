@@ -10,7 +10,7 @@ public final class ClipboardService {
     public var onEntriesChanged: (([ClipboardEntry]) -> Void)?
     public var onCapturePausedChanged: ((Bool) -> Void)?
 
-    public private(set) var store = ClipboardHistoryStore(maxUnpinnedItems: 20)
+    public private(set) var store = ClipboardHistoryStore()
     public private(set) var isPaused = false
     private let persistence = ClipboardPersistence()
     private var isSavingEnabled = false
@@ -132,6 +132,11 @@ public final class ClipboardService {
     public func clearAll() {
         store.clearAll()
         entriesDidChange()
+    }
+
+    /// Picks up something copied since the last check, so the list is current when it opens.
+    public func checkNow() {
+        if pollTask != nil { checkPasteboardIfChanged() }
     }
 
     private func checkPasteboardIfChanged() {

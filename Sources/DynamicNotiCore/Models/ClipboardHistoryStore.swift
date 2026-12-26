@@ -45,12 +45,15 @@ public struct ClipboardEntry: Sendable, Equatable, Identifiable {
 /// pinning, search filtering, and bounded unpinned capacity.
 public struct ClipboardHistoryStore: Sendable, Equatable {
     public let maxUnpinnedItems: Int
+    /// Images stay in memory, so fewer of them are kept than text.
+    public let maxUnpinnedImages: Int
     /// Images are kept at full quality, so older ones make room once they add up to this much.
     public let maxUnpinnedImageBytes: Int
     public private(set) var entries: [ClipboardEntry] = []
 
-    public init(maxUnpinnedItems: Int = 20, maxUnpinnedImageBytes: Int = 150_000_000) {
+    public init(maxUnpinnedItems: Int = 100, maxUnpinnedImages: Int = 20, maxUnpinnedImageBytes: Int = 150_000_000) {
         self.maxUnpinnedItems = max(1, maxUnpinnedItems)
+        self.maxUnpinnedImages = max(1, maxUnpinnedImages)
         self.maxUnpinnedImageBytes = maxUnpinnedImageBytes
     }
 
@@ -90,20 +93,37 @@ public struct ClipboardHistoryStore: Sendable, Equatable {
     }
 
     public func filtered(by query: String) -> [ClipboardEntry] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return entries }
-        let lower = trimmed.lowercased()
-        return entries.filter { $0.previewText.lowercased().contains(lower) }
+        Self.filter(entries, by: query)
+    }
+
+    /// Searches the whole copied text, ignoring case and Vietnamese marks ("duong" finds "Đường").
+    public static func filter(_ entries: [ClipboardEntry], by query: String) -> [ClipboardEntry] {
+        let wanted = searchable(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !wanted.isEmpty else { return entries }
+        return entries.filter { entry in
+            if case .text(let text) = entry.kind {
+                return searchable(String(text.prefix(20_000))).contains(wanted)
+            }
+            return searchable(entry.previewText).contains(wanted)
+        }
+    }
+
+    private static func searchable(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .replacingOccurrences(of: "đ", with: "d")
     }
 
     private mutating func sortAndTrim() {
         let pinned = entries.filter(\.isPinned).sorted { $0.copiedAt > $1.copiedAt }
         let unpinned = entries.filter { !$0.isPinned }.sorted { $0.copiedAt > $1.copiedAt }
         var imageBytes = 0
+        var imageCount = 0
         let kept = unpinned.prefix(maxUnpinnedItems).enumerated().filter { index, entry in
+            guard entry.imageByteCount > 0 else { return true }
             imageBytes += entry.imageByteCount
+            imageCount += 1
             // The newest copy always stays, however large it is
-            return index == 0 || entry.imageByteCount == 0 || imageBytes <= maxUnpinnedImageBytes
+            return index == 0 || (imageBytes <= maxUnpinnedImageBytes && imageCount <= maxUnpinnedImages)
         }
         entries = pinned + kept.map(\.element)
     }

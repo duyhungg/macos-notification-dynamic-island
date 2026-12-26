@@ -24,6 +24,7 @@ public struct HotKeyCombo: Sendable, Equatable, Hashable, Codable {
 
     public static let optionSpace = HotKeyCombo(keyCode: 49, option: true)
     public static let controlSpace = HotKeyCombo(keyCode: 49, control: true)
+    public static let optionV = HotKeyCombo(keyCode: 9, option: true)
 
     /// A shortcut must not steal ordinary typing: it needs ⌃, ⌥ or ⌘, unless it is a function key.
     public var isUsable: Bool {

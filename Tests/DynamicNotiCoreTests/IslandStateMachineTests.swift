@@ -141,4 +141,18 @@ struct IslandStateMachineTests {
         #expect(run([.clickedOutside], from: unlocked).phase == .idle)
         #expect(!run([.lockToggled]).isLockedOpen)
     }
+
+    @Test("Hovering a banner with something to click keeps the banner")
+    func hoverKeepsActionBanner() {
+        func hover(_ hud: SystemHUDKind) -> IslandPhase {
+            let shown = IslandStateMachine.reduce(state: IslandMachineState(), event: .presentHUD(hud))
+            return IslandStateMachine.reduce(state: shown, event: .hoverDwellCompleted).phase
+        }
+        let screenshot = SystemHUDKind.screenshot(fileName: "a.png", isVideo: false)
+        #expect(hover(screenshot) == .transientHUD(screenshot))
+        let toast = SystemHUDKind.customToast(title: "A", subtitle: nil, symbolName: "x", accentColor: .accentBlue, appBundleID: "a.b")
+        #expect(hover(toast) == .transientHUD(toast))
+        #expect(hover(.screenshot(fileName: "a.mov", isVideo: true)).isExpanded)
+        #expect(hover(.volume(level: 1, isMuted: false)).isExpanded)
+    }
 }

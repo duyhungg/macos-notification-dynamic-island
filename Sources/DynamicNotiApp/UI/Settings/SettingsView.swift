@@ -194,7 +194,7 @@ public struct SettingsView: View {
                 HotKeyRecorder(
                     coordinator: coordinator,
                     combo: $coordinator.preferences.openHotKey,
-                    taken: coordinator.preferences.languageHotKey,
+                    taken: [coordinator.preferences.languageHotKey, coordinator.preferences.clipboardHotKey],
                     defaultCombo: .optionSpace
                 )
             } label: {
@@ -202,6 +202,23 @@ public struct SettingsView: View {
                     titleAndDetail("Open or close from any app", "Another app uses this shortcut. Choose a different one.")
                 } else {
                     Text("Open or close from any app")
+                }
+            }
+            if coordinator.preferences.enableClipboardHistory {
+                LabeledContent {
+                    HotKeyRecorder(
+                        coordinator: coordinator,
+                        combo: $coordinator.preferences.clipboardHotKey,
+                        taken: [coordinator.preferences.openHotKey, coordinator.preferences.languageHotKey],
+                        defaultCombo: .optionV
+                    )
+                } label: {
+                    titleAndDetail(
+                        "Paste from clipboard history",
+                        coordinator.isClipboardHotKeyUnavailable
+                            ? "Another app uses this shortcut. Choose a different one."
+                            : "Then press ↑ ↓ and Return, or 1–9, to paste into the app you are using."
+                    )
                 }
             }
             LabeledContent("Close") { keyCap("Esc") }
@@ -397,7 +414,7 @@ public struct SettingsView: View {
                     HotKeyRecorder(
                         coordinator: coordinator,
                         combo: $coordinator.preferences.languageHotKey,
-                        taken: coordinator.preferences.openHotKey,
+                        taken: [coordinator.preferences.openHotKey, coordinator.preferences.clipboardHotKey],
                         defaultCombo: .controlSpace
                     )
                 }

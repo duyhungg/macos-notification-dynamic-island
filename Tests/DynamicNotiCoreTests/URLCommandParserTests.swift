@@ -53,4 +53,16 @@ struct URLCommandParserTests {
         let badURL = try #require(URL(string: "https://example.com/notify?title=Test"))
         #expect(URLCommandParser.parse(badURL) == nil)
     }
+
+    @Test("Accepts only a plain bundle identifier as the app to open")
+    func notifyApp() throws {
+        func app(_ value: String) throws -> String? {
+            guard case .notify(_, _, _, _, _, let app)? = URLCommandParser.parse(try #require(URL(string: "notchspace://notify?title=Hi&app=\(value)")))
+            else { return "not parsed" }
+            return app
+        }
+        #expect(try app("com.microsoft.VSCode") == "com.microsoft.VSCode")
+        #expect(try app("%2FApplications%2FCalculator.app") == nil)
+        #expect(try app("Calculator") == nil)
+    }
 }

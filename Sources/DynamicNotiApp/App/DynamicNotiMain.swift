@@ -13,6 +13,7 @@ public final class DynamicNotiMain: NSObject, NSApplicationDelegate, NSWindowDel
     private var settingsWindow: NSWindow?
 
     public static func main() {
+        TextRecognition.runIfRequested()
         let app = NSApplication.shared
         app.delegate = sharedDelegate
         app.setActivationPolicy(.accessory)

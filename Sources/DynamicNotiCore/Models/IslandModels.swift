@@ -172,7 +172,8 @@ public enum SystemHUDKind: Sendable, Equatable {
     case inputSource(name: String, shortCode: String, isVietnamese: Bool)
     case screenshot(fileName: String, isVideo: Bool)
     case downloadComplete(fileName: String)
-    case customToast(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor)
+    /// `appBundleID` is the app to bring forward when the banner is clicked.
+    case customToast(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor, appBundleID: String? = nil)
 
     public var defaultDuration: TimeInterval {
         switch self {
@@ -180,8 +181,18 @@ public enum SystemHUDKind: Sendable, Equatable {
         case .capsLock, .inputSource: return 1.5
         case .battery: return 2.4
         case .bluetooth: return 3.0
-        case .screenshot, .downloadComplete: return 2.8
+        case .screenshot(_, let isVideo): return isVideo ? 2.8 : 5.0 // long enough to reach "Copy Text"
+        case .downloadComplete: return 2.8
         case .customToast: return 3.0
+        }
+    }
+
+    /// Banners with something to click stay put under the pointer instead of opening the island.
+    public var hasClickAction: Bool {
+        switch self {
+        case .screenshot(_, let isVideo): return !isVideo
+        case .customToast(_, _, _, _, let appBundleID): return appBundleID != nil
+        default: return false
         }
     }
 }

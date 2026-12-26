@@ -42,7 +42,7 @@ public final class IslandWindowController {
         }
         syncHotKey()
         interactionMonitor.start()
-        coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
+        updateHotKeyAvailability()
 
         let screenObs = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -106,14 +106,26 @@ public final class IslandWindowController {
 
     private func syncHotKey() {
         interactionMonitor.hotKey = coordinator.isRecordingHotKey ? nil : coordinator.preferences.openHotKey
-        if !coordinator.isRecordingHotKey {
-            coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
-        }
+        let usesClipboard = coordinator.preferences.isEnabled && coordinator.preferences.enableClipboardHistory
+        interactionMonitor.clipboardHotKey = coordinator.isRecordingHotKey || !usesClipboard
+            ? nil : coordinator.preferences.clipboardHotKey
+        updateHotKeyAvailability()
+    }
+
+    private func updateHotKeyAvailability() {
+        guard !coordinator.isRecordingHotKey else { return }
+        coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
+        coordinator.isClipboardHotKeyUnavailable = interactionMonitor.clipboardHotKey != nil
+            && !interactionMonitor.isClipboardHotKeyRegistered
     }
 
     private func wireCallbacks() {
         coordinator.onHotKeyChanged = { [weak self] in
             self?.syncHotKey()
+        }
+
+        coordinator.onKeyFocusRequested = { [weak self] in
+            self?.panel.makeKey()
         }
 
         // Dynamic click-through hit-test rect matching the exact current pill shape
@@ -244,6 +256,13 @@ public final class IslandWindowController {
         }
         interactionMonitor.onHotkeyTriggered = { [weak self] in
             self?.coordinator.dispatch(.hotkeyToggled)
+        }
+        interactionMonitor.onClipboardHotkeyTriggered = { [weak self] in
+            self?.coordinator.toggleClipboardPicker()
+        }
+        interactionMonitor.onKeyDown = { [weak self] event in
+            guard let self, event.window === self.panel else { return false }
+            return self.coordinator.handleClipboardPickerKey(event)
         }
         interactionMonitor.onEscapePressed = { [weak self] in
             self?.coordinator.dispatch(.escapePressed)

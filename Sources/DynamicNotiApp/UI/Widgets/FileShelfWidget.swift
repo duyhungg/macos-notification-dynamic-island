@@ -96,9 +96,7 @@ public struct FileShelfWidget: View {
     private func shelfCard(item: ShelfItem) -> some View {
         VStack(spacing: 4) {
             ZStack(alignment: .topTrailing) {
-                Image(nsImage: coordinator.shelfService.icon(for: item))
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                shelfPicture(item: item)
                     .frame(width: 36, height: 36)
                     .padding(.top, 4)
 
@@ -111,6 +109,14 @@ public struct FileShelfWidget: View {
                 }
                 .buttonStyle(IslandButtonStyle())
                 .offset(x: 14, y: -2)
+            }
+            .overlay(alignment: .topLeading) {
+                if isImage(item) {
+                    TextCopyButton(phase: coordinator.textCopy?.id == item.id ? coordinator.textCopy?.phase : nil) {
+                        coordinator.copyText(from: item)
+                    }
+                    .offset(x: -26, y: -4)
+                }
             }
 
             Text(item.fileName)
@@ -132,12 +138,33 @@ public struct FileShelfWidget: View {
         }
         .contextMenu {
             Button("Copy") { coordinator.shelfService.copyItemToPasteboard(item) }
+            if isImage(item) {
+                Button("Copy Text from Image") { coordinator.copyText(from: item) }
+            }
             Button("Open") { coordinator.shelfService.openItem(item) }
             Button("Reveal in Finder") { coordinator.shelfService.revealInFinder(item) }
             Button("Share via AirDrop") { coordinator.shelfService.shareViaAirDrop([item.url]) }
             Divider()
             Button("Remove from Shelf") { coordinator.shelfService.removeItem(id: item.id) }
         }
+    }
+
+    @ViewBuilder
+    private func shelfPicture(item: ShelfItem) -> some View {
+        if let icon = coordinator.shelfIcons[item.url] {
+            Image(nsImage: icon)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: isImage(item) ? 4 : 0, style: .continuous))
+        } else {
+            Image(systemName: "doc.fill")
+                .font(.system(size: 26))
+                .foregroundStyle(Color.white.opacity(0.35))
+        }
+    }
+
+    private func isImage(_ item: ShelfItem) -> Bool {
+        FileIconLoader.imageExtensions.contains(item.url.pathExtension.lowercased())
     }
 
     private func openFilePicker() {

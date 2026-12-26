@@ -98,7 +98,9 @@ public struct IslandRootView: View {
         )
         .contentShape(shape)
         .onTapGesture {
-            if !phase.isExpanded {
+            if case .transientHUD(.customToast(_, _, _, _, let appBundleID?)) = phase {
+                coordinator.openApp(bundleID: appBundleID)
+            } else if !phase.isExpanded {
                 if coordinator.isRecordingVideo {
                     coordinator.dispatch(.selectTab(.mirror))
                 } else if case .transientHUD(.screenshot) = phase {
@@ -139,7 +141,9 @@ public struct IslandRootView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
 
         case .transientHUD(let hud):
-            TransientHUDView(hud: hud, geometry: coordinator.geometry)
+            TransientHUDView(hud: hud, geometry: coordinator.geometry) {
+                coordinator.copyTextFromLastScreenshot()
+            }
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
 
         case .dragTarget:

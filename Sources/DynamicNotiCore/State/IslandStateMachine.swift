@@ -116,6 +116,8 @@ public enum IslandStateMachine {
         case .hoverDwellCompleted:
             guard next.isEnabled, !next.isFullscreenHidden else { break }
             switch next.phase {
+            case .transientHUD(let hud) where hud.hasClickAction:
+                break
             case .idle, .compact, .transientHUD:
                 // A hover-opened deck always starts unpinned, even if a drag left a stale pin behind.
                 next.isPinnedOpen = false

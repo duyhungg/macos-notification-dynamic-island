@@ -15,6 +15,8 @@
 - **Mac-Native Productivity Superpowers:**
   - **Live Timer, Pomodoro & Stopwatch** with compact notch countdown
   - **File Drop Shelf & AirDrop:** Drag any file to the notch to stash temporarily, drag back out into any app, or 1-click AirDrop
+  - **Clipboard History:** the last 100 copies (20 images), searchable without Vietnamese marks, pasted straight into the app you are typing in
+  - **Copy Text from Images:** one click on a screenshot, a shelf image or a copied image; reads Vietnamese and English on the Mac itself
   - **Upcoming Calendar Meetings (`EventKit`)** with automatic Google Meet / Zoom / Teams / Webex Join links
   - **On-Demand Camera Mirror (`AVFoundation`)** that immediately shuts off the camera LED when closed
 - **Fullscreen Auto-Hide:** Automatically hides during fullscreen videos/apps.
@@ -38,6 +40,7 @@ The packaged application is output to `build/DynamicNoti.app` (you can copy it t
 
 - **Hover** over the notch / floating pill (default `180ms` dwell) or **click** to expand
 - **`⌥ + Space`**: Global toggle expand / collapse from any app
+- **`⌥ + V`**: Paste from clipboard history — `↑` `↓` and `Return`, or `1`–`9`; type to search (needs Accessibility; change it in Settings)
 - **`Esc`**: Collapse pinned island
 - **Drag files** near the top-center notch to open the File Shelf drop zone
 
@@ -52,10 +55,17 @@ open "dynamicnoti://notify?title=Build%20Passed&subtitle=All%20tests%20green&ico
 # Show/update a Live Activity with progress ring
 open "dynamicnoti://activity?id=deploy&title=Deploying&progress=0.75&icon=hammer.fill&ttl=30"
 
+# Clicking the banner opens the app with this bundle identifier, if it is running
+open "dynamicnoti://notify?title=Done&app=com.microsoft.VSCode"
+
 # Dismiss a Live Activity
 open "dynamicnoti://dismiss?id=deploy"
 
 # Start a 25-minute Focus timer
 open "dynamicnoti://timer?minutes=25&label=Deep%20Work"
 ```
+### Claude Code
+
+The app bundle contains `claude-notify.sh`, a [Claude Code hook](https://code.claude.com/docs/en/hooks) that shows a banner when Claude finishes or needs an answer. Add it to `~/.claude/settings.json` under `Stop`, and under `Notification` with the matcher `permission_prompt|elicitation_dialog`.
+
 # macos-notification-dynamic-island

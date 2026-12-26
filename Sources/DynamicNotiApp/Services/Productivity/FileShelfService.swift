@@ -7,7 +7,9 @@ import Foundation
 @MainActor
 public final class FileShelfService {
     public var onItemsChanged: (([ShelfItem]) -> Void)?
+    public var onIconLoaded: ((URL, NSImage) -> Void)?
     public private(set) var items: [ShelfItem] = []
+    private var requestedIcons: Set<URL> = []
     private let persistence = ShelfPersistence()
     private var hasLoadedSavedItems = false
 
@@ -24,6 +26,7 @@ public final class FileShelfService {
             guard !restored.isEmpty else { return }
             self.items = Array((self.items + restored).prefix(16))
             self.onItemsChanged?(self.items)
+            self.loadMissingIcons()
         }
     }
 
@@ -33,6 +36,7 @@ public final class FileShelfService {
 
     private func itemsDidChange() {
         onItemsChanged?(items)
+        loadMissingIcons()
         if hasLoadedSavedItems { persistence.save(items) }
     }
 
@@ -89,7 +93,7 @@ public final class FileShelfService {
         let pb = NSPasteboard.general
         pb.clearContents()
         let ext = item.url.pathExtension.lowercased()
-        if ["png", "jpg", "jpeg", "heic", "tiff", "gif", "webp"].contains(ext),
+        if FileIconLoader.imageExtensions.contains(ext),
            let image = NSImage(contentsOf: item.url) {
             pb.writeObjects([image, item.url as NSURL])
         } else {
@@ -97,7 +101,14 @@ public final class FileShelfService {
         }
     }
 
-    public func icon(for item: ShelfItem) -> NSImage {
-        NSWorkspace.shared.icon(forFile: item.url.path)
+    /// Prepares pictures as files arrive, so opening the shelf never waits for the disk.
+    private func loadMissingIcons() {
+        requestedIcons.formIntersection(items.map(\.url))
+        for url in items.map(\.url) where requestedIcons.insert(url).inserted {
+            Task { @MainActor [weak self] in
+                guard let icon = await FileIconLoader.load(url) else { return }
+                self?.onIconLoaded?(url, icon)
+            }
+        }
     }
 }

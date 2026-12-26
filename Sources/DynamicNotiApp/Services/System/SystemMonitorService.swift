@@ -33,15 +33,15 @@ public final class SystemMonitorService {
         previousCPUTicks = Self.readCPUTicks()
         let net0 = Self.readNetworkBytes()
         previousNetBytes = (net0.rx, net0.tx, Date())
-        metrics.memoryUsedGB = Self.readMemoryUsedGB()
-        metrics.thermal = thermalReader.readSnapshot()
-        onMetricsUpdated?(metrics)
 
+        let reader = thermalReader
         sampleTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                // Reading the sensors takes about 100 ms, so it must not run on the main thread
+                let thermal = await Task.detached(priority: .userInitiated) { reader.readSnapshot() }.value
                 guard !Task.isCancelled, let self else { break }
-                self.sampleOnce()
+                self.sampleOnce(thermal: thermal)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
             }
         }
     }
@@ -53,7 +53,7 @@ public final class SystemMonitorService {
         previousNetBytes = nil
     }
 
-    private func sampleOnce() {
+    private func sampleOnce(thermal: ThermalMetricsSnapshot) {
         var next = metrics
 
         // CPU %
@@ -89,7 +89,7 @@ public final class SystemMonitorService {
         previousNetBytes = (net.rx, net.tx, now)
 
         // Thermal & Fan Telemetry (AppleSMC + IOHIDEventSystem)
-        next.thermal = thermalReader.readSnapshot()
+        next.thermal = thermal
 
         metrics = next
         onMetricsUpdated?(next)

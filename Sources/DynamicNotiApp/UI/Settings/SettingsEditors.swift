@@ -6,8 +6,8 @@ import SwiftUI
 struct HotKeyRecorder: View {
     let coordinator: IslandCoordinator
     @Binding var combo: HotKeyCombo
-    /// Shortcut already used for something else in this app.
-    let taken: HotKeyCombo
+    /// Shortcuts already used for something else in this app.
+    let taken: [HotKeyCombo]
     let defaultCombo: HotKeyCombo
 
     @State private var monitor: Any?
@@ -22,7 +22,7 @@ struct HotKeyRecorder: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            if combo != defaultCombo && !isRecording && defaultCombo != taken {
+            if combo != defaultCombo && !isRecording && !taken.contains(defaultCombo) {
                 Button {
                     problem = nil
                     combo = defaultCombo
@@ -58,7 +58,7 @@ struct HotKeyRecorder: View {
             stop()
         } else if !pressed.isUsable {
             problem = "Include ⌃, ⌥ or ⌘"
-        } else if pressed == taken {
+        } else if taken.contains(pressed) {
             problem = "\(pressed.displayName) is already used"
         } else {
             problem = nil

@@ -32,6 +32,7 @@ public final class IslandCoordinator {
     public private(set) var isCharging: Bool = false
     public private(set) var timerSnapshot = TimerSnapshot()
     public private(set) var shelfItems: [ShelfItem] = []
+    public private(set) var shelfIcons: [URL: NSImage] = [:]
     public private(set) var calendarEvents: [CalendarEventItem] = []
     public private(set) var calendarAccessState: CalendarService.AccessState = .notDetermined
     public private(set) var cameraStatus: CameraMirrorService.CameraStatus = .idle
@@ -41,6 +42,14 @@ public final class IslandCoordinator {
     public private(set) var cameraRecordWithAudio: Bool = true
     public private(set) var lastCameraCaptureNotice: String?
     public private(set) var clipboardEntries: [ClipboardEntry] = []
+    /// Set while the clipboard list was opened with its shortcut and picks something to paste.
+    public private(set) var clipboardPicker: ClipboardPicker?
+    public var clipboardQuery = "" {
+        didSet {
+            if clipboardQuery != oldValue { clipboardPicker?.selectFirst() }
+        }
+    }
+    public private(set) var textCopy: TextCopy?
     public private(set) var isClipboardPaused: Bool = false
     public private(set) var quickNotesText: String = ""
     public private(set) var isCapsLockOn: Bool = false
@@ -93,6 +102,7 @@ public final class IslandCoordinator {
     public var onOpenSettingsRequested: (() -> Void)?
     public var onInputModeDisplayChanged: (() -> Void)?
     public var onHotKeyChanged: (() -> Void)?
+    public var onKeyFocusRequested: (() -> Void)?
 
     /// True while Settings waits for a new shortcut, so the current ones do not fire.
     public var isRecordingHotKey = false {
@@ -104,6 +114,7 @@ public final class IslandCoordinator {
     }
     /// Set when macOS refuses the open/close shortcut because another app owns it.
     public var isOpenHotKeyUnavailable = false
+    public var isClipboardHotKeyUnavailable = false
 
     private let preferencesRepo = PreferencesRepository()
     private var lastOverheatAlertAt: Date?
@@ -113,6 +124,10 @@ public final class IslandCoordinator {
     private var hudDismissTask: Task<Void, Never>?
     private var ttlPruneTask: Task<Void, Never>?
     private var captureNoticeTask: Task<Void, Never>?
+    private var textCopyTask: Task<Void, Never>?
+    private var prepareTextTask: Task<Void, Never>?
+    private var tabBeforePicker: IslandTab?
+    private var lastScreenshot: URL?
 
     public var phase: IslandPhase { machineState.phase }
     public var selectedTab: IslandTab { machineState.selectedTab }
@@ -188,6 +203,12 @@ public final class IslandCoordinator {
         }
         onInputModeDisplayChanged?()
         fanControlService.start()
+        prepareTextTask = Task { @MainActor in
+            // Well after login, when the Mac has settled down
+            try? await Task.sleep(for: .seconds(20), tolerance: .seconds(10))
+            guard !Task.isCancelled else { return }
+            await TextRecognition.prepareIfNeeded()
+        }
     }
 
     public func stopServices() {
@@ -196,6 +217,8 @@ public final class IslandCoordinator {
             keepAwakeService.setQuietFocus(false)
         }
         dailyCheckTask?.cancel()
+        prepareTextTask?.cancel()
+        textCopyTask?.cancel()
         clipboardService.flush()
         shelfService.flush()
         hudDismissTask?.cancel()
@@ -225,12 +248,19 @@ public final class IslandCoordinator {
     public func dispatch(_ event: IslandEvent) {
         let previousPhase = machineState.phase
         var nextState = IslandStateMachine.reduce(state: machineState, event: event)
-        if previousPhase.isInteractive, !nextState.phase.isInteractive, let tab = preferences.openingTab {
-            nextState.selectedTab = tab
+        if previousPhase.isInteractive, !nextState.phase.isInteractive {
+            // The clipboard shortcut should not change which tab opens next
+            let returnTab = nextState.selectedTab == .clipboard ? tabBeforePicker : nil
+            nextState.selectedTab = preferences.openingTab ?? returnTab ?? nextState.selectedTab
+            tabBeforePicker = nil
         }
 
         withAnimation(animation(from: previousPhase, to: nextState.phase)) {
             machineState = nextState
+        }
+        if nextState.phase != .expanded(.clipboard) {
+            if clipboardPicker != nil { clipboardPicker = nil }
+            if !clipboardQuery.isEmpty { clipboardQuery = "" }
         }
 
         if previousPhase != nextState.phase {
@@ -294,14 +324,157 @@ public final class IslandCoordinator {
         dispatch(.escapePressed)
     }
 
+    // MARK: - Paste from Clipboard History
+
+    public var visibleClipboardEntries: [ClipboardEntry] {
+        ClipboardHistoryStore.filter(clipboardEntries, by: clipboardQuery)
+    }
+
+    /// Opens the clipboard list ready for the keyboard; the app being used stays in front.
+    public func toggleClipboardPicker() {
+        guard preferences.isEnabled, preferences.enableClipboardHistory else { return }
+        guard clipboardPicker == nil else {
+            dispatch(.escapePressed)
+            return
+        }
+        clipboardService.checkNow()
+        if !phase.isInteractive { tabBeforePicker = selectedTab }
+        clipboardQuery = ""
+        dispatch(.selectTab(.clipboard))
+        dispatch(.clicked)
+        clipboardPicker = ClipboardPicker()
+        onKeyFocusRequested?()
+    }
+
+    /// Returns true when the key moved the selection or pasted something.
+    public func handleClipboardPickerKey(_ event: NSEvent) -> Bool {
+        guard clipboardPicker != nil else { return false }
+        let modifiers = event.modifierFlags
+        guard let action = ClipboardPicker.action(
+            keyCode: event.keyCode,
+            command: modifiers.contains(.command),
+            otherModifiers: !modifiers.isDisjoint(with: [.control, .option, .shift]),
+            isSearching: !clipboardQuery.isEmpty
+        ) else { return false }
+        let entries = visibleClipboardEntries
+        switch action {
+        case .move(let offset):
+            clipboardPicker?.move(by: offset, count: entries.count)
+        case .pasteSelected:
+            pasteClipboardEntry(at: clipboardPicker?.selection ?? 0, of: entries)
+        case .paste(let index):
+            pasteClipboardEntry(at: index, of: entries)
+        }
+        return true
+    }
+
+    private func pasteClipboardEntry(at index: Int, of entries: [ClipboardEntry]) {
+        guard entries.indices.contains(index) else { return }
+        pasteClipboardEntry(entries[index])
+    }
+
+    public func pasteClipboardEntry(_ entry: ClipboardEntry) {
+        clipboardService.copyEntry(entry)
+        dispatch(.escapePressed)
+        guard PasteKeystroke.isAllowed else {
+            presentHUD(.customToast(
+                title: "Copied",
+                subtitle: "Press ⌘V to paste. Allow Accessibility to paste automatically.",
+                symbolName: "doc.on.clipboard.fill",
+                accentColor: .accentBlue
+            ))
+            return
+        }
+        Task { @MainActor in
+            // Give the keyboard focus time to return to the app underneath
+            try? await Task.sleep(for: .milliseconds(80))
+            PasteKeystroke.send()
+        }
+    }
+
+    // MARK: - Copy Text from Images
+
+    /// Which image is being read, or was just read, for feedback next to its button.
+    public struct TextCopy: Equatable {
+        public enum Phase { case reading, copied, noText, failed }
+        public var id: UUID
+        public var phase: Phase
+    }
+
+    public func copyText(from item: ShelfItem) {
+        copyText(from: .file(item.url), id: item.id)
+    }
+
+    public func copyText(from entry: ClipboardEntry) {
+        guard case .image(let data, _, _) = entry.kind else { return }
+        copyText(from: .image(data), id: entry.id)
+    }
+
+    public func copyTextFromLastScreenshot() {
+        guard let url = lastScreenshot else { return }
+        dispatch(.hudExpired)
+        copyText(from: .file(url), id: UUID())
+    }
+
+    private func copyText(from source: TextRecognition.Source, id: UUID) {
+        guard textCopy?.phase != .reading else { return }
+        textCopy = TextCopy(id: id, phase: .reading)
+        let activityID = "system:textcopy"
+        liveActivities.upsert(LiveActivityItem(
+            id: activityID,
+            kind: .custom(
+                id: activityID, title: "Reading…", subtitle: nil, progress: nil,
+                symbolName: "text.viewfinder", accentColor: .accentBlue
+            ),
+            priority: 90
+        ))
+        syncActivitiesState()
+        textCopyTask = Task { @MainActor [weak self] in
+            let text = await TextRecognition.recognize(source)
+            guard !Task.isCancelled, let self else { return }
+            self.liveActivities.remove(id: activityID)
+            self.syncActivitiesState()
+            let result: TextCopy.Phase = text.map { $0.isEmpty ? .noText : .copied } ?? .failed
+            if let text, !text.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
+            self.textCopy = TextCopy(id: id, phase: result)
+            self.presentTextCopyResult(result, text: text ?? "")
+            try? await Task.sleep(for: .seconds(1.6))
+            if self.textCopy == TextCopy(id: id, phase: result) { self.textCopy = nil }
+        }
+    }
+
+    private func presentTextCopyResult(_ result: TextCopy.Phase, text: String) {
+        let preview = text.split(whereSeparator: \.isNewline).first.map(String.init)
+        presentHUD(.customToast(
+            title: result == .copied ? "Text Copied" : (result == .noText ? "No Text Found" : "Couldn’t Read the Image"),
+            subtitle: result == .copied ? preview : nil,
+            symbolName: result == .copied ? "text.viewfinder" : "exclamationmark.triangle.fill",
+            accentColor: result == .copied ? .accentGreen : .accentOrange
+        ))
+    }
+
+    /// Brings forward the app a banner belongs to, if it is still running.
+    public func openApp(bundleID: String) {
+        dispatch(.hudExpired)
+        guard let url = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.bundleURL
+        else { return }
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     // MARK: - URL Scheme / CLI Live Activity API
 
     public func handleURL(_ url: URL) {
         guard let command = URLCommandParser.parse(url) else { return }
         switch command {
-        case .notify(let title, let subtitle, let symbolName, let accentColor, let duration):
+        case .notify(let title, let subtitle, let symbolName, let accentColor, let duration, let appBundleID):
             presentHUD(
-                .customToast(title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor),
+                .customToast(
+                    title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor,
+                    appBundleID: appBundleID
+                ),
                 duration: duration
             )
 
@@ -508,7 +681,15 @@ public final class IslandCoordinator {
         }
 
         shelfService.onItemsChanged = { [weak self] items in
-            self?.shelfItems = items
+            guard let self else { return }
+            self.shelfItems = items
+            let urls = Set(items.map(\.url))
+            self.shelfIcons = self.shelfIcons.filter { urls.contains($0.key) }
+        }
+
+        shelfService.onIconLoaded = { [weak self] url, icon in
+            guard let self, self.shelfItems.contains(where: { $0.url == url }) else { return }
+            self.shelfIcons[url] = icon
         }
 
         calendarService.onEventsChanged = { [weak self] events in
@@ -640,6 +821,7 @@ public final class IslandCoordinator {
             guard let self, self.preferences.enableScreenshotTray else { return }
             self.shelfService.addFiles([fileURL])
             if !self.machineState.phase.isExpanded {
+                self.lastScreenshot = isVideo ? nil : fileURL
                 self.presentHUD(.screenshot(fileName: fileURL.lastPathComponent, isVideo: isVideo))
             }
         }
@@ -947,7 +1129,9 @@ public final class IslandCoordinator {
         if preferences.lunarAnniversaries != old.lunarAnniversaries {
             refreshCountdowns()
         }
-        if preferences.openHotKey != old.openHotKey {
+        if preferences.openHotKey != old.openHotKey || preferences.clipboardHotKey != old.clipboardHotKey
+            || preferences.enableClipboardHistory != old.enableClipboardHistory
+            || preferences.isEnabled != old.isEnabled {
             onHotKeyChanged?()
         }
         if preferences.languageHotKey != old.languageHotKey

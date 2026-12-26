@@ -43,6 +43,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var lunarReminderHour: Int
     public var openHotKey: HotKeyCombo
     public var languageHotKey: HotKeyCombo
+    public var clipboardHotKey: HotKeyCombo
     public var tabOrder: [IslandTab]
     /// Tab shown whenever the island opens; `nil` keeps the last one used.
     public var defaultTab: IslandTab?
@@ -90,6 +91,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         lunarReminderHour: Int = 8,
         openHotKey: HotKeyCombo = .optionSpace,
         languageHotKey: HotKeyCombo = .controlSpace,
+        clipboardHotKey: HotKeyCombo = .optionV,
         tabOrder: [IslandTab] = IslandTab.allCases,
         defaultTab: IslandTab? = nil
     ) {
@@ -135,6 +137,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.lunarReminderHour = lunarReminderHour
         self.openHotKey = openHotKey
         self.languageHotKey = languageHotKey
+        self.clipboardHotKey = clipboardHotKey
         self.tabOrder = tabOrder
         self.defaultTab = defaultTab
     }
@@ -184,6 +187,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         lunarReminderHour = try c.decodeIfPresent(Int.self, forKey: .lunarReminderHour) ?? 8
         openHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .openHotKey) ?? .optionSpace
         languageHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .languageHotKey) ?? .controlSpace
+        clipboardHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .clipboardHotKey) ?? .optionV
         tabOrder = try c.decodeIfPresent([IslandTab].self, forKey: .tabOrder) ?? IslandTab.allCases
         defaultTab = try c.decodeIfPresent(IslandTab.self, forKey: .defaultTab)
     }

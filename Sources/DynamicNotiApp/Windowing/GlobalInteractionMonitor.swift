@@ -14,7 +14,10 @@ public final class GlobalInteractionMonitor {
     public var onDragNearNotchEntered: (() -> Void)?
     public var onDragNearNotchExited: (() -> Void)?
     public var onHotkeyTriggered: (() -> Void)?
+    public var onClipboardHotkeyTriggered: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
+    /// Sees keys typed into the island first; returns true when it used the key.
+    public var onKeyDown: ((NSEvent) -> Bool)?
     public var onScreenCursorChanged: (() -> Void)?
     public var onTopEdgeApproachedWhileHidden: (() -> Void)?
     public var onPointerInVisiblePillChanged: ((Bool) -> Void)?
@@ -57,9 +60,19 @@ public final class GlobalInteractionMonitor {
             registerGlobalHotkey()
         }
     }
+    /// The shortcut that opens the clipboard list; `nil` while it is switched off or Settings records a new one.
+    public var clipboardHotKey: HotKeyCombo? {
+        didSet {
+            guard clipboardHotKey != oldValue, eventHandlerRef != nil else { return }
+            unregisterGlobalHotkey()
+            registerGlobalHotkey()
+        }
+    }
     /// False when macOS refused the shortcut, usually because another app already owns it.
     public private(set) var isHotKeyRegistered = false
+    public private(set) var isClipboardHotKeyRegistered = false
     private var hotKeyRef: EventHotKeyRef?
+    private var clipboardHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
     public init() {}
@@ -107,6 +120,8 @@ public final class GlobalInteractionMonitor {
                 Task { @MainActor in
                     self?.onEscapePressed?()
                 }
+            } else if self?.onKeyDown?(event) == true {
+                return nil
             }
             return event
         }
@@ -306,12 +321,17 @@ public final class GlobalInteractionMonitor {
                 // Other hotkeys (e.g. the Telex ⌃Space fallback) share this event target: let their handlers run.
                 guard status == noErr,
                       hotKeyID.signature == GlobalInteractionMonitor.hotKeySignature,
-                      hotKeyID.id == 1 else {
+                      hotKeyID.id == 1 || hotKeyID.id == 2 else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let monitor = Unmanaged<GlobalInteractionMonitor>.fromOpaque(userData).takeUnretainedValue()
+                let isClipboard = hotKeyID.id == 2
                 Task { @MainActor in
-                    monitor.onHotkeyTriggered?()
+                    if isClipboard {
+                        monitor.onClipboardHotkeyTriggered?()
+                    } else {
+                        monitor.onHotkeyTriggered?()
+                    }
                 }
                 return noErr
             },
@@ -321,22 +341,34 @@ public final class GlobalInteractionMonitor {
             &eventHandlerRef
         )
 
-        guard let hotKey else { return }
+        hotKeyRef = register(hotKey, id: 1)
+        isHotKeyRegistered = hotKeyRef != nil
+        clipboardHotKeyRef = register(clipboardHotKey, id: 2)
+        isClipboardHotKeyRegistered = clipboardHotKeyRef != nil
+    }
+
+    private func register(_ combo: HotKeyCombo?, id: UInt32) -> EventHotKeyRef? {
+        guard let combo else { return nil }
+        var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
-            UInt32(hotKey.keyCode),
-            hotKey.carbonModifiers,
-            EventHotKeyID(signature: Self.hotKeySignature, id: 1),
+            UInt32(combo.keyCode),
+            combo.carbonModifiers,
+            EventHotKeyID(signature: Self.hotKeySignature, id: id),
             GetApplicationEventTarget(),
             0,
-            &hotKeyRef
+            &ref
         )
-        isHotKeyRegistered = status == noErr
+        return status == noErr ? ref : nil
     }
 
     private func unregisterGlobalHotkey() {
         if let ref = hotKeyRef {
             UnregisterEventHotKey(ref)
             hotKeyRef = nil
+        }
+        if let ref = clipboardHotKeyRef {
+            UnregisterEventHotKey(ref)
+            clipboardHotKeyRef = nil
         }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)

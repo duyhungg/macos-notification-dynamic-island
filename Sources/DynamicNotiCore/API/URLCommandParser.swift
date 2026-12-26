@@ -1,7 +1,7 @@
 import Foundation
 
 public enum URLCommand: Sendable, Equatable {
-    case notify(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor, duration: TimeInterval)
+    case notify(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor, duration: TimeInterval, appBundleID: String? = nil)
     case liveActivity(id: String, title: String, subtitle: String?, progress: Double?, symbolName: String, accentColor: IslandColor, ttl: TimeInterval?)
     case dismissActivity(id: String)
     case expand(tab: IslandTab?)
@@ -40,7 +40,8 @@ public enum URLCommandParser {
                 subtitle: subtitle,
                 symbolName: icon,
                 accentColor: color,
-                duration: duration
+                duration: duration,
+                appBundleID: query["app"].flatMap(bundleID)
             )
 
         case "activity":
@@ -88,5 +89,12 @@ public enum URLCommandParser {
         default:
             return nil
         }
+    }
+
+    private static func bundleID(_ text: String) -> String? {
+        let isPlain = text.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (scalar.properties.isAlphabetic || scalar.properties.numericType != nil || scalar == "." || scalar == "-")
+        }
+        return isPlain && text.contains(".") ? text : nil
     }
 }

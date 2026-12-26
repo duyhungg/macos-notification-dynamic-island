@@ -75,3 +75,46 @@ struct IslandConfirmButton: View {
         .animation(IslandMotion.subtle, value: isArmed)
     }
 }
+
+/// Copies the text inside an image and shows how that went.
+struct TextCopyButton: View {
+    let phase: IslandCoordinator.TextCopy.Phase?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if phase == .reading {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .background(Color.white.opacity(0.1), in: Circle())
+        }
+        .buttonStyle(IslandButtonStyle())
+        .disabled(phase == .reading)
+        .help(phase == .noText ? "No text found" : "Copy the text in this image")
+        .accessibilityLabel("Copy text from image")
+    }
+
+    private var symbol: String {
+        switch phase {
+        case .copied: return "checkmark"
+        case .noText, .failed: return "exclamationmark"
+        case .reading, nil: return "text.viewfinder"
+        }
+    }
+
+    private var tint: Color {
+        switch phase {
+        case .copied: return .green
+        case .noText, .failed: return .orange
+        case .reading, nil: return .white.opacity(0.75)
+        }
+    }
+}

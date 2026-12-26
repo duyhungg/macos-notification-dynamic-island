@@ -7,10 +7,12 @@ import SwiftUI
 public struct TransientHUDView: View {
     public let hud: SystemHUDKind
     public let geometry: NotchGeometry
+    private let onCopyText: () -> Void
 
-    public init(hud: SystemHUDKind, geometry: NotchGeometry) {
+    public init(hud: SystemHUDKind, geometry: NotchGeometry, onCopyText: @escaping () -> Void = {}) {
         self.hud = hud
         self.geometry = geometry
+        self.onCopyText = onCopyText
     }
 
     public var body: some View {
@@ -52,9 +54,12 @@ public struct TransientHUDView: View {
                 downloadBanner(fileName: fileName)
             }
 
-        case .customToast(let title, let subtitle, let symbolName, let accentColor):
+        case .customToast(let title, let subtitle, let symbolName, let accentColor, let appBundleID):
             belowNotchWrapper {
-                toastBanner(title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor)
+                toastBanner(
+                    title: title, subtitle: subtitle, symbolName: symbolName, accentColor: accentColor,
+                    opensApp: appBundleID != nil
+                )
             }
         }
     }
@@ -324,6 +329,20 @@ public struct TransientHUDView: View {
             }
 
             Spacer(minLength: 8)
+
+            if !isVideo {
+                Button(action: onCopyText) {
+                    Label("Copy Text", systemImage: "text.viewfinder")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.blue.opacity(0.8), in: Capsule())
+                }
+                .buttonStyle(IslandButtonStyle())
+                .fixedSize()
+                .help("Copy the text in this screenshot")
+            }
         }
         .padding(.horizontal, 16)
     }
@@ -358,7 +377,7 @@ public struct TransientHUDView: View {
     }
 
     @ViewBuilder
-    private func toastBanner(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor) -> some View {
+    private func toastBanner(title: String, subtitle: String?, symbolName: String, accentColor: IslandColor, opensApp: Bool) -> some View {
         HStack(spacing: 10) {
             ZStack {
                 Circle()
@@ -383,6 +402,12 @@ public struct TransientHUDView: View {
             }
 
             Spacer(minLength: 8)
+
+            if opensApp {
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.6))
+            }
         }
         .padding(.horizontal, 16)
     }

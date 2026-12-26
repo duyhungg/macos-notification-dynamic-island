@@ -6,16 +6,19 @@ import SwiftUI
 /// Supports instant search, pinning important snippets, color swatches, image previews, and 1-click re-copy.
 public struct ClipboardWidget: View {
     @Bindable var coordinator: IslandCoordinator
-    @State private var searchQuery: String = ""
     @State private var copiedEntryID: UUID?
     @State private var hoveredEntryID: UUID?
+    @FocusState private var isSearchFocused: Bool
+
+    /// Opened with the shortcut: the keyboard chooses, and choosing pastes.
+    private var isPicking: Bool { coordinator.clipboardPicker != nil }
 
     public init(coordinator: IslandCoordinator) {
         self.coordinator = coordinator
     }
 
     public var body: some View {
-        let filtered = coordinator.clipboardService.store.filtered(by: searchQuery)
+        let filtered = coordinator.visibleClipboardEntries
 
         VStack(spacing: 8) {
             // Header bar: Search + Pause + Clear
@@ -25,17 +28,18 @@ public struct ClipboardWidget: View {
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color.white.opacity(0.45))
 
-                    TextField("Search clipboard…", text: $searchQuery)
+                    TextField("Search clipboard…", text: $coordinator.clipboardQuery)
                         .textFieldStyle(.plain)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color.white)
+                        .focused($isSearchFocused)
                         .onTapGesture {
                             coordinator.dispatch(.clicked)
                         }
 
-                    if !searchQuery.isEmpty {
+                    if !coordinator.clipboardQuery.isEmpty {
                         Button {
-                            searchQuery = ""
+                            coordinator.clipboardQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .font(.system(size: 11))
@@ -48,23 +52,30 @@ public struct ClipboardWidget: View {
                 .padding(.vertical, 5)
                 .background(Color.white.opacity(0.08), in: Capsule())
 
-                Button {
-                    coordinator.clipboardService.setPaused(!coordinator.isClipboardPaused)
-                } label: {
-                    Image(systemName: coordinator.isClipboardPaused ? "play.circle.fill" : "pause.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(coordinator.isClipboardPaused ? Color.orange : Color.white.opacity(0.7))
-                        .frame(width: 26, height: 26)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(IslandButtonStyle())
-                .help(coordinator.isClipboardPaused ? "Resume Clipboard Tracking" : "Pause Clipboard Tracking")
-
-                if !coordinator.clipboardEntries.isEmpty {
-                    IslandConfirmButton(title: "Clear", confirmTitle: "Clear all?") {
-                        coordinator.clipboardService.clearUnpinned()
+                if isPicking {
+                    Text("↑↓ Select   ↩ Paste   \(coordinator.clipboardQuery.isEmpty ? "1–9" : "⌘1–9")")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .fixedSize()
+                } else {
+                    Button {
+                        coordinator.clipboardService.setPaused(!coordinator.isClipboardPaused)
+                    } label: {
+                        Image(systemName: coordinator.isClipboardPaused ? "play.circle.fill" : "pause.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundStyle(coordinator.isClipboardPaused ? Color.orange : Color.white.opacity(0.7))
+                            .frame(width: 26, height: 26)
+                            .background(Color.white.opacity(0.08), in: Circle())
                     }
-                    .help("Clear everything except pinned items")
+                    .buttonStyle(IslandButtonStyle())
+                    .help(coordinator.isClipboardPaused ? "Resume Clipboard Tracking" : "Pause Clipboard Tracking")
+
+                    if !coordinator.clipboardEntries.isEmpty {
+                        IslandConfirmButton(title: "Clear", confirmTitle: "Clear all?") {
+                            coordinator.clipboardService.clearUnpinned()
+                        }
+                        .help("Clear everything except pinned items")
+                    }
                 }
             }
 
@@ -84,22 +95,39 @@ public struct ClipboardWidget: View {
             if filtered.isEmpty {
                 emptyView
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 5) {
-                        ForEach(filtered) { entry in
-                            entryRow(entry)
+                let selection = coordinator.clipboardPicker?.selection
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 5) {
+                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, entry in
+                                entryRow(entry, index: index, isSelected: index == selection)
+                            }
+                        }
+                    }
+                    .onChange(of: selection) { _, selected in
+                        if let selected, filtered.indices.contains(selected) {
+                            proxy.scrollTo(filtered[selected].id)
                         }
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { isSearchFocused = isPicking }
+        .onChange(of: isPicking) { _, picking in isSearchFocused = picking }
     }
 
-    private func entryRow(_ entry: ClipboardEntry) -> some View {
+    private func entryRow(_ entry: ClipboardEntry, index: Int, isSelected: Bool) -> some View {
         let justCopied = copiedEntryID == entry.id
 
         return HStack(spacing: 9) {
+            if isPicking {
+                Text(index < 9 ? "\(index + 1)" : "")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(isSelected ? 0.95 : 0.5))
+                    .frame(width: 10)
+            }
+
             leadingBadge(for: entry)
 
             VStack(alignment: .leading, spacing: 1.5) {
@@ -116,6 +144,12 @@ public struct ClipboardWidget: View {
             Spacer(minLength: 4)
 
             HStack(spacing: 5) {
+                if case .image = entry.kind {
+                    TextCopyButton(phase: coordinator.textCopy?.id == entry.id ? coordinator.textCopy?.phase : nil) {
+                        coordinator.copyText(from: entry)
+                    }
+                }
+
                 Button {
                     coordinator.clipboardService.togglePin(id: entry.id)
                 } label: {
@@ -129,12 +163,12 @@ public struct ClipboardWidget: View {
                 .help(entry.isPinned ? "Unpin" : "Pin to top")
 
                 Button {
-                    copy(entry)
+                    choose(entry)
                 } label: {
                     HStack(spacing: 3) {
-                        Image(systemName: justCopied ? "checkmark" : "doc.on.doc")
+                        Image(systemName: justCopied ? "checkmark" : (isPicking ? "arrow.turn.down.left" : "doc.on.doc"))
                             .font(.system(size: 9.5, weight: .bold))
-                        Text(justCopied ? "Copied" : "Copy")
+                        Text(justCopied ? "Copied" : (isPicking ? "Paste" : "Copy"))
                             .font(.system(size: 10, weight: .semibold))
                     }
                     .foregroundStyle(justCopied ? Color.black : Color.white)
@@ -161,11 +195,11 @@ public struct ClipboardWidget: View {
         .background(
             justCopied
                 ? Color.green.opacity(0.22)
-                : Color.white.opacity(hoveredEntryID == entry.id ? 0.14 : 0.065),
+                : (isSelected ? Color.blue.opacity(0.45) : Color.white.opacity(hoveredEntryID == entry.id ? 0.14 : 0.065)),
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onTapGesture { copy(entry) }
+        .onTapGesture { choose(entry) }
         .onHover { inside in
             if inside {
                 hoveredEntryID = entry.id
@@ -173,7 +207,15 @@ public struct ClipboardWidget: View {
                 hoveredEntryID = nil
             }
         }
-        .help("Click to copy")
+        .help(isPicking ? "Click to paste" : "Click to copy")
+    }
+
+    private func choose(_ entry: ClipboardEntry) {
+        if isPicking {
+            coordinator.pasteClipboardEntry(entry)
+        } else {
+            copy(entry)
+        }
     }
 
     private func copy(_ entry: ClipboardEntry) {
@@ -207,7 +249,7 @@ public struct ClipboardWidget: View {
             .frame(width: 24, height: 24)
 
         case .image(let data, _, _):
-            if let img = NSImage(data: entry.thumbnail ?? data) {
+            if let img = Self.thumbnail(for: entry, original: data) {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
@@ -237,7 +279,7 @@ public struct ClipboardWidget: View {
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 20))
                 .foregroundStyle(Color.white.opacity(0.45))
-            Text(searchQuery.isEmpty ? "Copy anything (⌘C) to save it here" : "No matches")
+            Text(coordinator.clipboardQuery.isEmpty ? "Copy anything (⌘C) to save it here" : "No matches")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.68))
             Text("Supports text, links, hex colors, and screenshots")
@@ -245,6 +287,17 @@ public struct ClipboardWidget: View {
                 .foregroundStyle(Color.white.opacity(0.42))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private static let thumbnails = NSCache<NSUUID, NSImage>()
+
+    /// Decoded once per image, not on every redraw.
+    private static func thumbnail(for entry: ClipboardEntry, original: Data) -> NSImage? {
+        let key = entry.id as NSUUID
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        guard let image = NSImage(data: entry.thumbnail ?? original) else { return nil }
+        thumbnails.setObject(image, forKey: key)
+        return image
     }
 
     private static func relativeTime(since date: Date) -> String {

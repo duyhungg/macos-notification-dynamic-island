@@ -61,4 +61,32 @@ struct ClipboardHistoryStoreTests {
         store.clearUnpinned()
         #expect(store.entries.map(\.previewText) == ["First"])
     }
+
+    @Test("Search ignores case and Vietnamese marks and covers the whole text")
+    func searchVietnamese() throws {
+        var store = ClipboardHistoryStore()
+        store.record(try #require(ClipboardHistoryStore.classifyText("Số 12 Đường Nguyễn Huệ")))
+        store.record(try #require(ClipboardHistoryStore.classifyText(String(repeating: "a ", count: 200) + "mật khẩu")))
+        #expect(store.filtered(by: "duong nguyen").count == 1)
+        #expect(store.filtered(by: "ĐƯỜNG").count == 1)
+        #expect(store.filtered(by: "mat khau").count == 1)
+        #expect(store.filtered(by: "  ").count == 2)
+        #expect(store.filtered(by: "khong co").isEmpty)
+    }
+
+    @Test("Keeps many texts but only a few images")
+    func imageLimit() throws {
+        var store = ClipboardHistoryStore(maxUnpinnedItems: 100, maxUnpinnedImages: 2)
+        for index in 0..<5 {
+            store.record(ClipboardEntry(
+                kind: .image(Data([UInt8(index)]), pixelWidth: 1, pixelHeight: 1),
+                previewText: "Image", dedupKey: "img:\(index)", copiedAt: Date(timeIntervalSince1970: Double(index))
+            ))
+        }
+        for index in 0..<60 {
+            store.record(try #require(ClipboardHistoryStore.classifyText("text \(index)", copiedAt: Date(timeIntervalSince1970: Double(100 + index)))))
+        }
+        #expect(store.entries.count == 62)
+        #expect(store.entries.suffix(2).map(\.dedupKey) == ["img:4", "img:3"])
+    }
 }

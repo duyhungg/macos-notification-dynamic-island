@@ -39,6 +39,8 @@ if [[ -f "$HELPER_BIN_PATH" ]]; then
     chmod +x "$CONTENTS_DIR/Helpers/DynamicNotiFanHelper"
 fi
 cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+cp "$ROOT_DIR/Resources/claude-notify.sh" "$RESOURCES_DIR/claude-notify.sh"
+chmod +x "$RESOURCES_DIR/claude-notify.sh"
 
 if [[ -f "$ROOT_DIR/scripts/generate_icon.swift" ]]; then
     echo "==> Generating AppIcon.icns..."
