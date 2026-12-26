@@ -9,6 +9,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var hoverDwellMs: Int
     public var enableMediaModule: Bool
     public var enableSystemHUD: Bool
+    public var replaceSystemVolumeHUD: Bool
     public var enableMicIndicator: Bool
     public var enableKeyboardHUD: Bool
     public var enableScreenshotTray: Bool
@@ -32,6 +33,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var telexAutoRestoreEnglish: Bool
     public var telexSmartPerApp: Bool
     public var telexFixBrowserAutocomplete: Bool
+    public var hideSystemInputMenu: Bool
     public var saveClipboardHistory: Bool
     public var enableTextShortcuts: Bool
     public var textShortcuts: [TextShortcut]
@@ -54,6 +56,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         hoverDwellMs: Int = 180,
         enableMediaModule: Bool = true,
         enableSystemHUD: Bool = true,
+        replaceSystemVolumeHUD: Bool = true,
         enableMicIndicator: Bool = true,
         enableKeyboardHUD: Bool = true,
         enableScreenshotTray: Bool = true,
@@ -77,6 +80,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         telexAutoRestoreEnglish: Bool = true,
         telexSmartPerApp: Bool = true,
         telexFixBrowserAutocomplete: Bool = true,
+        hideSystemInputMenu: Bool = true,
         saveClipboardHistory: Bool = true,
         enableTextShortcuts: Bool = true,
         textShortcuts: [TextShortcut] = TextShortcut.starterSet,
@@ -97,6 +101,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.hoverDwellMs = min(max(hoverDwellMs, 40), 1000)
         self.enableMediaModule = enableMediaModule
         self.enableSystemHUD = enableSystemHUD
+        self.replaceSystemVolumeHUD = replaceSystemVolumeHUD
         self.enableMicIndicator = enableMicIndicator
         self.enableKeyboardHUD = enableKeyboardHUD
         self.enableScreenshotTray = enableScreenshotTray
@@ -120,6 +125,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.telexAutoRestoreEnglish = telexAutoRestoreEnglish
         self.telexSmartPerApp = telexSmartPerApp
         self.telexFixBrowserAutocomplete = telexFixBrowserAutocomplete
+        self.hideSystemInputMenu = hideSystemInputMenu
         self.saveClipboardHistory = saveClipboardHistory
         self.enableTextShortcuts = enableTextShortcuts
         self.textShortcuts = textShortcuts
@@ -144,6 +150,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         hoverDwellMs = min(max(try c.decodeIfPresent(Int.self, forKey: .hoverDwellMs) ?? 180, 40), 1000)
         enableMediaModule = try c.decodeIfPresent(Bool.self, forKey: .enableMediaModule) ?? true
         enableSystemHUD = try c.decodeIfPresent(Bool.self, forKey: .enableSystemHUD) ?? true
+        replaceSystemVolumeHUD = try c.decodeIfPresent(Bool.self, forKey: .replaceSystemVolumeHUD) ?? true
         enableMicIndicator = try c.decodeIfPresent(Bool.self, forKey: .enableMicIndicator) ?? true
         enableKeyboardHUD = try c.decodeIfPresent(Bool.self, forKey: .enableKeyboardHUD) ?? true
         enableScreenshotTray = try c.decodeIfPresent(Bool.self, forKey: .enableScreenshotTray) ?? true
@@ -167,6 +174,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         telexAutoRestoreEnglish = try c.decodeIfPresent(Bool.self, forKey: .telexAutoRestoreEnglish) ?? true
         telexSmartPerApp = try c.decodeIfPresent(Bool.self, forKey: .telexSmartPerApp) ?? true
         telexFixBrowserAutocomplete = try c.decodeIfPresent(Bool.self, forKey: .telexFixBrowserAutocomplete) ?? true
+        hideSystemInputMenu = try c.decodeIfPresent(Bool.self, forKey: .hideSystemInputMenu) ?? true
         saveClipboardHistory = try c.decodeIfPresent(Bool.self, forKey: .saveClipboardHistory) ?? true
         enableTextShortcuts = try c.decodeIfPresent(Bool.self, forKey: .enableTextShortcuts) ?? true
         textShortcuts = try c.decodeIfPresent([TextShortcut].self, forKey: .textShortcuts) ?? TextShortcut.starterSet

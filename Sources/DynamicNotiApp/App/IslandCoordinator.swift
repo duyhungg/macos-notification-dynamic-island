@@ -73,6 +73,8 @@ public final class IslandCoordinator {
     public let batteryService = BatteryService()
     public let bluetoothService = BluetoothService()
     public let fullscreenMonitor = FullscreenMonitor()
+    private let volumeKeyInterceptor = VolumeKeyInterceptor()
+    private var adjustableVolumeKeys: Set<VolumeKeyEvent.Key> = []
     public let mediaService = MediaService()
     public let lyricsService = LyricsService()
     public let timerService = TimerService()
@@ -177,6 +179,9 @@ public final class IslandCoordinator {
         currentInputShortCode = keyboardService.currentInputShortCode
         isVietnameseInput = keyboardService.isVietnameseInput
         vietnameseIMEService.configure(from: preferences)
+        syncSystemInputMenu()
+        syncVolumeKeys()
+        volumeKeyInterceptor.start()
         if preferences.enableBuiltInTelex {
             isVietnameseInput = vietnameseIMEService.isVietnameseMode
             currentInputShortCode = isVietnameseInput ? "TELEX" : "EN"
@@ -201,6 +206,7 @@ public final class IslandCoordinator {
         brightnessService.stop()
         keyboardService.stop()
         vietnameseIMEService.stop()
+        volumeKeyInterceptor.stop()
         batteryService.stop()
         bluetoothService.stop()
         fullscreenMonitor.stop()
@@ -236,6 +242,7 @@ public final class IslandCoordinator {
 
         syncCameraLifecycle(phase: nextState.phase)
         syncSystemMonitorLifecycle(phase: nextState.phase)
+        syncVolumeKeys()
     }
 
     /// `isReminder` banners were asked for on their own, so they do not depend on the pop-up alerts switch.
@@ -363,8 +370,15 @@ public final class IslandCoordinator {
             }
         }
 
+        volumeKeyInterceptor.onKeyPressed = { [weak self] key, fine in
+            self?.audioService.press(key, fine: fine)
+        }
+
         audioService.onOutputDevicesChanged = { [weak self] devices in
-            self?.audioOutputDevices = devices
+            guard let self else { return }
+            self.audioOutputDevices = devices
+            self.adjustableVolumeKeys = self.audioService.adjustableKeys
+            self.syncVolumeKeys()
         }
 
         audioService.onAudioOutputActiveChanged = { [weak self] active in
@@ -574,12 +588,23 @@ public final class IslandCoordinator {
         }
 
         keyboardService.onInputSourceChanged = { [weak self] name, shortCode, isVN in
-            guard let self, !self.preferences.enableBuiltInTelex else { return }
+            guard let self else { return }
+            guard !self.preferences.enableBuiltInTelex else {
+                // 🌐 or another app can bring Apple's Vietnamese keyboard back, which would convert every word twice
+                if isVN, self.preferences.hideSystemInputMenu, self.vietnameseIMEService.isTapActive {
+                    VietnameseIMEService.switchAwayFromSystemVietnameseIMEIfNeeded()
+                }
+                return
+            }
             self.currentInputShortCode = shortCode
             self.isVietnameseInput = isVN
             if self.preferences.enableKeyboardHUD && self.preferences.enableSystemHUD {
                 self.presentHUD(.inputSource(name: name, shortCode: shortCode, isVietnamese: isVN))
             }
+        }
+
+        vietnameseIMEService.onTapActiveChanged = { [weak self] _ in
+            self?.syncSystemInputMenu()
         }
 
         vietnameseIMEService.onModeChanged = { [weak self] isVN, manual in
@@ -638,6 +663,7 @@ public final class IslandCoordinator {
 
         keepAwakeService.onQuietFocusChanged = { [weak self] active in
             self?.isQuietFocusActive = active
+            self?.syncVolumeKeys()
         }
 
         fanControlService.onStateChanged = { [weak self] in
@@ -846,6 +872,18 @@ public final class IslandCoordinator {
         cameraService.startPreview()
     }
 
+    /// Takes the volume keys only while the notch can show the volume, so there is always one display and never two.
+    private func syncVolumeKeys() {
+        let canShowVolume = preferences.isEnabled && preferences.enableSystemHUD && preferences.replaceSystemVolumeHUD
+            && !isQuietFocusActive && !machineState.isFullscreenHidden && !machineState.phase.isInteractive
+        volumeKeyInterceptor.setInterceptedKeys(canShowVolume ? adjustableVolumeKeys : [])
+    }
+
+    /// Apple's input menu is only in the way while Telex is really typing.
+    private func syncSystemInputMenu() {
+        SystemInputMenu.setHidden(preferences.hideSystemInputMenu && vietnameseIMEService.isTapActive)
+    }
+
     private func syncCameraLifecycle(phase: IslandPhase) {
         if case .expanded(.mirror) = phase, preferences.enableCameraMirror {
             cameraService.startPreview()
@@ -963,6 +1001,13 @@ public final class IslandCoordinator {
             } else {
                 machineState.selectedTab = fallback
             }
+        }
+        if preferences.replaceSystemVolumeHUD != old.replaceSystemVolumeHUD
+            || preferences.enableSystemHUD != old.enableSystemHUD {
+            syncVolumeKeys()
+        }
+        if preferences.hideSystemInputMenu != old.hideSystemInputMenu {
+            syncSystemInputMenu()
         }
         if preferences.launchAtLogin != old.launchAtLogin {
             configureLaunchAtLogin(enabled: preferences.launchAtLogin)

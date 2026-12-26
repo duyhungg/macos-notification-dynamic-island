@@ -19,10 +19,16 @@ public final class VietnameseIMEService {
     public var onModeChanged: ((Bool, Bool) -> Void)?
     /// Fired when user tries to enable/toggle Telex without Accessibility permission
     public var onPermissionNeeded: (() -> Void)?
+    /// Fired when Telex really starts or stops handling keys
+    public var onTapActiveChanged: ((Bool) -> Void)?
 
     public private(set) var isEnabled: Bool = true
     public private(set) var isVietnameseMode: Bool = true
-    public private(set) var isTapActive: Bool = false
+    public private(set) var isTapActive: Bool = false {
+        didSet {
+            if isTapActive != oldValue { onTapActiveChanged?(isTapActive) }
+        }
+    }
 
     private let lock = NSLock()
     private nonisolated(unsafe) var engine = VietnameseTelexEngine()
@@ -777,7 +783,7 @@ public final class VietnameseIMEService {
 
     /// Automatically switches macOS away from Apple's built-in Vietnamese IME to ABC/U.S. when Notch Space Telex is active,
     /// preventing double-transformation and eliminating Apple's buggy underlined markedText.
-    private static func switchAwayFromSystemVietnameseIMEIfNeeded() {
+    static func switchAwayFromSystemVietnameseIMEIfNeeded() {
         guard let current = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else { return }
         let currentID = stringProp(current, key: kTISPropertyInputSourceID)?.lowercased() ?? ""
         guard currentID.contains("vietnamese") else { return }

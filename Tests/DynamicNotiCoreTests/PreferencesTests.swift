@@ -12,6 +12,7 @@ struct PreferencesTests {
         #expect(prefs.openHotKey == .optionSpace)
         #expect(prefs.languageHotKey == .controlSpace)
         #expect(prefs.saveClipboardHistory)
+        #expect(prefs.replaceSystemVolumeHUD && prefs.hideSystemInputMenu)
         #expect(prefs.defaultTab == nil)
         #expect(prefs.enabledTabs == IslandTab.allCases.filter { $0 != .notes })
         #expect(prefs.textShortcuts.map(\.abbreviation) == ["ko", "dc", "đc", "ntn"])
@@ -25,6 +26,8 @@ struct PreferencesTests {
         prefs.openHotKey = HotKeyCombo(keyCode: 45, option: true, command: true)
         prefs.lunarAnniversaries = [LunarAnniversary(title: "Giỗ bà", day: 20, month: 11)]
         prefs.textShortcuts = []
+        prefs.replaceSystemVolumeHUD = false
+        prefs.hideSystemInputMenu = false
         let decoded = try JSONDecoder().decode(PreferencesSnapshot.self, from: JSONEncoder().encode(prefs))
         #expect(decoded == prefs)
     }

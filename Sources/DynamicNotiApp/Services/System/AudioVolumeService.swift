@@ -111,6 +111,49 @@ public final class AudioVolumeService {
         )
     }
 
+    // MARK: - Volume Keys
+
+    /// The volume keys this output can follow. Many HDMI displays have no adjustable volume.
+    public var adjustableKeys: Set<VolumeKeyEvent.Key> {
+        let deviceID = Self.defaultOutputDeviceID()
+        var keys: Set<VolumeKeyEvent.Key> = []
+        if Self.isSettable(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, deviceID: deviceID) {
+            keys.formUnion([.up, .down])
+        }
+        if Self.isSettable(kAudioDevicePropertyMute, deviceID: deviceID) {
+            keys.insert(.mute)
+        }
+        return keys
+    }
+
+    /// Always reports the result, so the notch also reacts when the volume is already at its limit.
+    public func press(_ key: VolumeKeyEvent.Key, fine: Bool) {
+        let deviceID = Self.defaultOutputDeviceID()
+        let current = VolumeState(
+            level: Self.readVirtualVolume(deviceID: deviceID) ?? currentVolume,
+            isMuted: Self.readMuteState(deviceID: deviceID) ?? isMuted
+        )
+        let next = current.applying(key, fine: fine)
+        if next.level != current.level { setVolume(next.level) }
+        if next.isMuted != current.isMuted { setMuted(next.isMuted) }
+        currentVolume = next.level
+        isMuted = next.isMuted
+        onVolumeChanged?(next.level, next.isMuted)
+    }
+
+    private static func isSettable(_ selector: AudioObjectPropertySelector, deviceID: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var settable: DarwinBoolean = false
+        return deviceID != kAudioObjectUnknown
+            && AudioObjectHasProperty(deviceID, &address)
+            && AudioObjectIsPropertySettable(deviceID, &address, &settable) == noErr
+            && settable.boolValue
+    }
+
     // MARK: - Listeners
 
     /// Builds a CoreAudio property listener block outside @MainActor so Swift 6

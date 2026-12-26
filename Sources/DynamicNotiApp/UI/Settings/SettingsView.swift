@@ -337,6 +337,12 @@ public struct SettingsView: View {
                 "Also required for the other pop-ups on this page.",
                 $coordinator.preferences.enableSystemHUD
             )
+            toggle(
+                "Hide the macOS volume display",
+                "The volume keys show the notch instead. Needs Accessibility permission.",
+                $coordinator.preferences.replaceSystemVolumeHUD
+            )
+            .disabled(!coordinator.preferences.enableSystemHUD)
             Toggle("Caps Lock and input language", isOn: $coordinator.preferences.enableKeyboardHUD)
             toggle("Overheating", "Warns when the Mac reaches 85°C.", $coordinator.preferences.enableOverheatAlert)
         }
@@ -402,6 +408,11 @@ public struct SettingsView: View {
             TextShortcutsSection(coordinator: coordinator)
 
             Section("Typing Options") {
+                toggle(
+                    "Hide the macOS keyboard menu",
+                    "Keeps Apple’s Vietnamese keyboard out of the way while Telex is on.",
+                    $coordinator.preferences.hideSystemInputMenu
+                )
                 toggle(
                     "Keep English words as typed",
                     "Leaves words such as “word” or “browser” without accents.",
