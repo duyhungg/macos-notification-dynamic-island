@@ -98,17 +98,17 @@ public struct ClipboardHistoryStore: Sendable, Equatable {
 
     /// Searches the whole copied text, ignoring case and Vietnamese marks ("duong" finds "Đường").
     public static func filter(_ entries: [ClipboardEntry], by query: String) -> [ClipboardEntry] {
-        let wanted = searchable(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        let wanted = searchKey(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !wanted.isEmpty else { return entries }
         return entries.filter { entry in
             if case .text(let text) = entry.kind {
-                return searchable(String(text.prefix(20_000))).contains(wanted)
+                return searchKey(String(text.prefix(20_000))).contains(wanted)
             }
-            return searchable(entry.previewText).contains(wanted)
+            return searchKey(entry.previewText).contains(wanted)
         }
     }
 
-    private static func searchable(_ text: String) -> String {
+    static func searchKey(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .replacingOccurrences(of: "đ", with: "d")
     }

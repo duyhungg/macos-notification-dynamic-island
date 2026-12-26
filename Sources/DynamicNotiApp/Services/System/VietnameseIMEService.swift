@@ -37,6 +37,7 @@ public final class VietnameseIMEService {
     private nonisolated(unsafe) var fixAutocompleteFlag: Bool = true
     private nonisolated(unsafe) var toggleHotKey = HotKeyCombo.controlSpace
     private nonisolated(unsafe) var toggleHotKeySuspended = false
+    private nonisolated(unsafe) var isComposingPaused = false
     private nonisolated(unsafe) var frontmostBundleID: String = ""
     private nonisolated(unsafe) var swallowedKeyCodes: Set<CGKeyCode> = []
     private nonisolated(unsafe) var lastReplacementTimestampNs: UInt64 = 0
@@ -140,6 +141,15 @@ public final class VietnameseIMEService {
             unregisterLanguageHotKeyFallback()
             registerLanguageHotKeyFallbackIfNeeded()
         }
+    }
+
+    /// Leaves letters exactly as typed, for account names and setup keys.
+    public func setComposingPaused(_ paused: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isComposingPaused != paused else { return }
+        isComposingPaused = paused
+        engine.reset()
     }
 
     /// Lets Settings record a new shortcut without triggering the current one.
@@ -549,7 +559,7 @@ public final class VietnameseIMEService {
 
         // 2. Pass through immediately if IME is disabled, in EN mode, or in a macOS password field
         service.lock.lock()
-        let active = service.tapEnabledFlag && service.vietnameseActiveFlag
+        let active = service.tapEnabledFlag && service.vietnameseActiveFlag && !service.isComposingPaused
         let fixAutocomplete = service.fixAutocompleteFlag
         let bundleID = service.frontmostBundleID
         service.lock.unlock()

@@ -18,6 +18,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var enableTimerModule: Bool
     public var enableFileShelf: Bool
     public var enableClipboardHistory: Bool
+    public var enableCodes: Bool
     public var enableQuickNotes: Bool
     public var enableCalendarModule: Bool
     public var enableCameraMirror: Bool
@@ -44,6 +45,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
     public var openHotKey: HotKeyCombo
     public var languageHotKey: HotKeyCombo
     public var clipboardHotKey: HotKeyCombo
+    public var codesHotKey: HotKeyCombo
     public var tabOrder: [IslandTab]
     /// Tab shown whenever the island opens; `nil` keeps the last one used.
     public var defaultTab: IslandTab?
@@ -66,6 +68,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         enableTimerModule: Bool = true,
         enableFileShelf: Bool = true,
         enableClipboardHistory: Bool = true,
+        enableCodes: Bool = true,
         enableQuickNotes: Bool = true,
         enableCalendarModule: Bool = true,
         enableCameraMirror: Bool = true,
@@ -92,6 +95,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         openHotKey: HotKeyCombo = .optionSpace,
         languageHotKey: HotKeyCombo = .controlSpace,
         clipboardHotKey: HotKeyCombo = .optionV,
+        codesHotKey: HotKeyCombo = .optionA,
         tabOrder: [IslandTab] = IslandTab.allCases,
         defaultTab: IslandTab? = nil
     ) {
@@ -112,6 +116,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.enableTimerModule = enableTimerModule
         self.enableFileShelf = enableFileShelf
         self.enableClipboardHistory = enableClipboardHistory
+        self.enableCodes = enableCodes
         self.enableQuickNotes = enableQuickNotes
         self.enableCalendarModule = enableCalendarModule
         self.enableCameraMirror = enableCameraMirror
@@ -138,6 +143,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         self.openHotKey = openHotKey
         self.languageHotKey = languageHotKey
         self.clipboardHotKey = clipboardHotKey
+        self.codesHotKey = codesHotKey
         self.tabOrder = tabOrder
         self.defaultTab = defaultTab
     }
@@ -162,6 +168,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         enableTimerModule = try c.decodeIfPresent(Bool.self, forKey: .enableTimerModule) ?? true
         enableFileShelf = try c.decodeIfPresent(Bool.self, forKey: .enableFileShelf) ?? true
         enableClipboardHistory = try c.decodeIfPresent(Bool.self, forKey: .enableClipboardHistory) ?? true
+        enableCodes = try c.decodeIfPresent(Bool.self, forKey: .enableCodes) ?? true
         enableQuickNotes = try c.decodeIfPresent(Bool.self, forKey: .enableQuickNotes) ?? true
         enableCalendarModule = try c.decodeIfPresent(Bool.self, forKey: .enableCalendarModule) ?? true
         enableCameraMirror = try c.decodeIfPresent(Bool.self, forKey: .enableCameraMirror) ?? true
@@ -188,6 +195,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         openHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .openHotKey) ?? .optionSpace
         languageHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .languageHotKey) ?? .controlSpace
         clipboardHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .clipboardHotKey) ?? .optionV
+        codesHotKey = try c.decodeIfPresent(HotKeyCombo.self, forKey: .codesHotKey) ?? .optionA
         tabOrder = try c.decodeIfPresent([IslandTab].self, forKey: .tabOrder) ?? IslandTab.allCases
         defaultTab = try c.decodeIfPresent(IslandTab.self, forKey: .defaultTab)
     }
@@ -224,6 +232,7 @@ public struct PreferencesSnapshot: Sendable, Equatable, Codable {
         case .timer: return enableTimerModule
         case .shelf: return enableFileShelf
         case .clipboard: return enableClipboardHistory
+        case .codes: return enableCodes
         case .notes: return enableQuickNotes
         case .calendar: return enableCalendarModule
         case .mirror: return enableCameraMirror

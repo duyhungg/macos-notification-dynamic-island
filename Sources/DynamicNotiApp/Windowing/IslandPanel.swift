@@ -40,6 +40,18 @@ public final class IslandPanel: NSPanel {
 
     public var canBecomeKeyProvider: () -> Bool = { false }
 
+    public var onKeyboardFocusChanged: ((Bool) -> Void)?
+
+    public override func becomeKey() {
+        super.becomeKey()
+        onKeyboardFocusChanged?(true)
+    }
+
+    public override func resignKey() {
+        super.resignKey()
+        onKeyboardFocusChanged?(false)
+    }
+
     public override var canBecomeKey: Bool { canBecomeKeyProvider() }
     public override var canBecomeMain: Bool { false }
 }

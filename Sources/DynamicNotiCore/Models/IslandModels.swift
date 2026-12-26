@@ -35,6 +35,7 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
     case timer
     case shelf
     case clipboard
+    case codes
     case notes
     case calendar
     case mirror
@@ -48,6 +49,7 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
         case .timer: return "Timer"
         case .shelf: return "Shelf"
         case .clipboard: return "Clipboard"
+        case .codes: return "Codes"
         case .notes: return "Notes"
         case .calendar: return "Calendar"
         case .mirror: return "Mirror"
@@ -61,6 +63,7 @@ public enum IslandTab: String, Sendable, CaseIterable, Identifiable, Codable {
         case .timer: return "timer"
         case .shelf: return "tray.and.arrow.down.fill"
         case .clipboard: return "doc.on.clipboard.fill"
+        case .codes: return "key.fill"
         case .notes: return "note.text"
         case .calendar: return "calendar"
         case .mirror: return "camera.fill"

@@ -19,9 +19,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.0</string>
+    <string>1.6.0</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>11</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
@@ -41,7 +41,7 @@
     <key>NSCalendarsUsageDescription</key>
     <string>Notch Space reads upcoming calendar events to show meeting countdowns and quick join buttons.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Notch Space uses the camera strictly on-demand when you open the Quick Mirror tab to preview, take photos, or record videos.</string>
+    <string>Notch Space uses the camera strictly on-demand when you open the Quick Mirror tab to preview, take photos, or record videos, or scan a QR code to add verification codes.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Notch Space uses the microphone only when recording video from the Camera Mirror tab.</string>
     <key>CFBundleURLTypes</key>

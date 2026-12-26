@@ -49,6 +49,13 @@ public final class IslandCoordinator {
             if clipboardQuery != oldValue { clipboardPicker?.selectFirst() }
         }
     }
+    /// Set while the codes list was opened with its shortcut and picks a code to type.
+    public private(set) var codesPicker: ClipboardPicker?
+    public var codesQuery = "" {
+        didSet {
+            if codesQuery != oldValue { codesPicker?.selectFirst() }
+        }
+    }
     public private(set) var textCopy: TextCopy?
     public private(set) var isClipboardPaused: Bool = false
     public private(set) var quickNotesText: String = ""
@@ -91,6 +98,7 @@ public final class IslandCoordinator {
     public let screenshotService = ScreenshotWatcherService()
     public let downloadsService = DownloadsWatcherService()
     public let clipboardService = ClipboardService()
+    public let codes = CodesService()
     public let notesService = QuickNotesService()
     public let calendarService = CalendarService()
     public let countdownStore = EventCountdownStore()
@@ -115,6 +123,12 @@ public final class IslandCoordinator {
     /// Set when macOS refuses the open/close shortcut because another app owns it.
     public var isOpenHotKeyUnavailable = false
     public var isClipboardHotKeyUnavailable = false
+    public var isCodesHotKeyUnavailable = false
+
+    /// True while keys go to the island instead of the app underneath.
+    @ObservationIgnored var hasKeyboardFocus = false {
+        didSet { syncComposing() }
+    }
 
     private let preferencesRepo = PreferencesRepository()
     private var lastOverheatAlertAt: Date?
@@ -127,6 +141,9 @@ public final class IslandCoordinator {
     private var textCopyTask: Task<Void, Never>?
     private var prepareTextTask: Task<Void, Never>?
     private var tabBeforePicker: IslandTab?
+    private var codeEntryTask: Task<Void, Never>?
+    /// The app that gets the code: whichever was in front when the list opened.
+    private var codeTarget: NSRunningApplication?
     private var lastScreenshot: URL?
 
     public var phase: IslandPhase { machineState.phase }
@@ -219,6 +236,8 @@ public final class IslandCoordinator {
         dailyCheckTask?.cancel()
         prepareTextTask?.cancel()
         textCopyTask?.cancel()
+        codeEntryTask?.cancel()
+        codes.stop()
         clipboardService.flush()
         shelfService.flush()
         hudDismissTask?.cancel()
@@ -246,11 +265,13 @@ public final class IslandCoordinator {
     // MARK: - State Dispatch
 
     public func dispatch(_ event: IslandEvent) {
+        // Typing the password into the Touch ID window is a click elsewhere, but not a reason to close
+        if codes.lockState == .unlocking, event == .clickedOutside || event == .hoverExited { return }
         let previousPhase = machineState.phase
         var nextState = IslandStateMachine.reduce(state: machineState, event: event)
         if previousPhase.isInteractive, !nextState.phase.isInteractive {
-            // The clipboard shortcut should not change which tab opens next
-            let returnTab = nextState.selectedTab == .clipboard ? tabBeforePicker : nil
+            // The clipboard and codes shortcuts should not change which tab opens next
+            let returnTab = [.clipboard, .codes].contains(nextState.selectedTab) ? tabBeforePicker : nil
             nextState.selectedTab = preferences.openingTab ?? returnTab ?? nextState.selectedTab
             tabBeforePicker = nil
         }
@@ -262,6 +283,12 @@ public final class IslandCoordinator {
             if clipboardPicker != nil { clipboardPicker = nil }
             if !clipboardQuery.isEmpty { clipboardQuery = "" }
         }
+        if nextState.phase != .expanded(.codes) {
+            if codesPicker != nil { codesPicker = nil }
+            if !codesQuery.isEmpty { codesQuery = "" }
+        }
+        // A picture on its way to the add page passes through the drop zone
+        codes.setShown(nextState.phase == .expanded(.codes) || (nextState.phase == .dragTarget && codes.isAdding))
 
         if previousPhase != nextState.phase {
             onPhaseChanged?(nextState.phase)
@@ -270,6 +297,7 @@ public final class IslandCoordinator {
             }
         }
 
+        syncComposing()
         syncCameraLifecycle(phase: nextState.phase)
         syncSystemMonitorLifecycle(phase: nextState.phase)
         syncVolumeKeys()
@@ -346,16 +374,17 @@ public final class IslandCoordinator {
         onKeyFocusRequested?()
     }
 
-    /// Returns true when the key moved the selection or pasted something.
-    public func handleClipboardPickerKey(_ event: NSEvent) -> Bool {
-        guard clipboardPicker != nil else { return false }
+    /// Returns true when the key moved the selection or chose something.
+    public func handlePickerKey(_ event: NSEvent) -> Bool {
+        guard clipboardPicker != nil || codesPicker != nil else { return false }
         let modifiers = event.modifierFlags
         guard let action = ClipboardPicker.action(
             keyCode: event.keyCode,
             command: modifiers.contains(.command),
             otherModifiers: !modifiers.isDisjoint(with: [.control, .option, .shift]),
-            isSearching: !clipboardQuery.isEmpty
+            isSearching: !(clipboardPicker != nil ? clipboardQuery : codesQuery).isEmpty
         ) else { return false }
+        guard clipboardPicker != nil else { return handleCodesAction(action) }
         let entries = visibleClipboardEntries
         switch action {
         case .move(let offset):
@@ -389,6 +418,130 @@ public final class IslandCoordinator {
             // Give the keyboard focus time to return to the app underneath
             try? await Task.sleep(for: .milliseconds(80))
             PasteKeystroke.send()
+        }
+    }
+
+    // MARK: - Verification Codes
+
+    public var visibleCodeAccounts: [OTPAccount] {
+        OTPAccount.filter(codes.accounts, by: codesQuery)
+    }
+
+    /// Opens the codes ready for the keyboard, asking for Touch ID when they are locked.
+    public func toggleCodesPicker() {
+        guard preferences.isEnabled, preferences.enableCodes else { return }
+        guard codesPicker == nil else {
+            dispatch(.escapePressed)
+            return
+        }
+        codeEntryTask?.cancel()
+        codeTarget = NSWorkspace.shared.frontmostApplication
+        if !phase.isInteractive { tabBeforePicker = selectedTab }
+        codesQuery = ""
+        dispatch(.selectTab(.codes))
+        dispatch(.clicked)
+        guard !codes.isAdding else { return }
+        codesPicker = ClipboardPicker()
+        onKeyFocusRequested?()
+        unlockCodes()
+    }
+
+    public func unlockCodes() {
+        guard codes.lockState == .locked else { return }
+        Task { @MainActor in
+            _ = await codes.unlock()
+            // The Touch ID window had the keyboard
+            if phase == .expanded(.codes) { onKeyFocusRequested?() }
+        }
+    }
+
+    private func handleCodesAction(_ action: ClipboardPicker.Action) -> Bool {
+        guard codes.lockState == .unlocked else {
+            if action == .pasteSelected { unlockCodes() }
+            return action == .pasteSelected
+        }
+        // The add form needs its own digits and Return
+        guard !codes.isAdding else { return false }
+        let accounts = visibleCodeAccounts
+        let index: Int
+        switch action {
+        case .move(let offset):
+            codesPicker?.move(by: offset, count: accounts.count)
+            return true
+        case .pasteSelected: index = codesPicker?.selection ?? 0
+        case .paste(let chosen): index = chosen
+        }
+        if accounts.indices.contains(index) { typeCode(of: accounts[index]) }
+        return true
+    }
+
+    /// Types the code into the app that was in front, waiting for the next one if this one is about to expire.
+    public func typeCode(of account: OTPAccount) {
+        let target = codeTarget
+        dispatch(.escapePressed)
+        guard PasteKeystroke.isAllowed else {
+            copyCodeInstead(account, reason: "Press ⌘V. Allow Accessibility to type it for you.")
+            return
+        }
+        codeEntryTask?.cancel()
+        codeEntryTask = Task { @MainActor [weak self] in
+            let delay = account.delayForFreshCode(at: Date())
+            if delay > 0 {
+                self?.showCodeWait(true)
+                try? await Task.sleep(for: .seconds(delay), tolerance: .milliseconds(20))
+                self?.showCodeWait(false)
+            }
+            // Give the keyboard focus time to return to the app underneath
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled, let self else { return }
+            guard let target, NSWorkspace.shared.frontmostApplication == target else {
+                self.copyCodeInstead(account, reason: "You changed apps, so press ⌘V to paste")
+                return
+            }
+            await PasteKeystroke.type(digits: account.code(at: Date()))
+        }
+    }
+
+    private func copyCodeInstead(_ account: OTPAccount, reason: String) {
+        codes.copyCode(of: account)
+        presentHUD(.customToast(
+            title: "Code Copied", subtitle: reason, symbolName: "key.fill", accentColor: .accentBlue
+        ), isReminder: true)
+    }
+
+    private func showCodeWait(_ isWaiting: Bool) {
+        let activityID = "system:codewait"
+        if isWaiting {
+            liveActivities.upsert(LiveActivityItem(
+                id: activityID,
+                kind: .custom(
+                    id: activityID, title: "Next code…", subtitle: nil, progress: nil,
+                    symbolName: "key.fill", accentColor: .accentBlue
+                ),
+                priority: 95
+            ))
+        } else {
+            liveActivities.remove(id: activityID)
+        }
+        syncActivitiesState()
+    }
+
+    /// Telex would turn "google" or a setup key into something else.
+    private func syncComposing() {
+        vietnameseIMEService.setComposingPaused(hasKeyboardFocus && phase == .expanded(.codes))
+    }
+
+    public var acceptsDrops: Bool { preferences.enableFileShelf || codes.isAdding }
+
+    /// A picture dropped while adding codes is read for QR codes; anything else goes to the shelf.
+    public func handleDroppedFiles(_ urls: [URL]) {
+        if codes.isAdding {
+            dispatch(.selectTab(.codes))
+            dispatch(.clicked)
+            codes.addFromFiles(urls)
+        } else {
+            shelfService.addFiles(urls)
+            dispatch(.fileDropped)
         }
     }
 
@@ -715,6 +868,13 @@ public final class IslandCoordinator {
             guard let self else { return }
             self.dispatch(.selectTab(.mirror))
             self.dispatch(.clicked)
+        }
+
+        codes.onCameraPermissionGranted = { [weak self] in
+            guard let self, self.codes.isAdding else { return }
+            self.dispatch(.selectTab(.codes))
+            self.dispatch(.clicked)
+            self.codes.restartCamera()
         }
 
         cameraService.onRecordingStateChanged = { [weak self] isRec, elapsed in
@@ -1130,6 +1290,7 @@ public final class IslandCoordinator {
             refreshCountdowns()
         }
         if preferences.openHotKey != old.openHotKey || preferences.clipboardHotKey != old.clipboardHotKey
+            || preferences.codesHotKey != old.codesHotKey || preferences.enableCodes != old.enableCodes
             || preferences.enableClipboardHistory != old.enableClipboardHistory
             || preferences.isEnabled != old.isEnabled {
             onHotKeyChanged?()

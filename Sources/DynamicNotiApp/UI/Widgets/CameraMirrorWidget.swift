@@ -272,7 +272,7 @@ public struct CameraMirrorWidget: View {
     }
 }
 
-private struct CameraPreviewRepresentable: NSViewRepresentable {
+struct CameraPreviewRepresentable: NSViewRepresentable {
     let session: AVCaptureSession
 
     func makeNSView(context: Context) -> PreviewNSView {

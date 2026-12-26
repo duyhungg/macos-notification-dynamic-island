@@ -162,7 +162,8 @@ public final class ClipboardService {
             return
         }
 
-        if let str = pb.string(forType: .string),
+        // A two-step verification key is as good as a password, so it is never remembered
+        if let str = pb.string(forType: .string), OTPImport.parse(str) == nil,
            let entry = ClipboardHistoryStore.classifyText(str, copiedAt: Date()) {
             store.record(entry)
             entriesDidChange()

@@ -11,6 +11,7 @@ struct PreferencesTests {
         #expect(prefs.hoverDwellMs == 300)
         #expect(prefs.openHotKey == .optionSpace)
         #expect(prefs.languageHotKey == .controlSpace)
+        #expect(prefs.clipboardHotKey == .optionV && prefs.codesHotKey == .optionA && prefs.enableCodes)
         #expect(prefs.saveClipboardHistory)
         #expect(prefs.replaceSystemVolumeHUD && prefs.hideSystemInputMenu)
         #expect(prefs.defaultTab == nil)
@@ -28,6 +29,8 @@ struct PreferencesTests {
         prefs.textShortcuts = []
         prefs.replaceSystemVolumeHUD = false
         prefs.hideSystemInputMenu = false
+        prefs.enableCodes = false
+        prefs.codesHotKey = HotKeyCombo(keyCode: 0, control: true, option: true)
         let decoded = try JSONDecoder().decode(PreferencesSnapshot.self, from: JSONEncoder().encode(prefs))
         #expect(decoded == prefs)
     }

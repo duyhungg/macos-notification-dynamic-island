@@ -17,6 +17,7 @@
   - **File Drop Shelf & AirDrop:** Drag any file to the notch to stash temporarily, drag back out into any app, or 1-click AirDrop
   - **Clipboard History:** the last 100 copies (20 images), searchable without Vietnamese marks, pasted straight into the app you are typing in
   - **Copy Text from Images:** one click on a screenshot, a shelf image or a copied image; reads Vietnamese and English on the Mac itself
+  - **Verification Codes:** two-step codes imported from Google Authenticator’s export QR codes, from website QR codes or by key. Calculated offline, encrypted with a Secure Enclave key that needs Touch ID or your password, and locked again after 5 minutes
   - **Upcoming Calendar Meetings (`EventKit`)** with automatic Google Meet / Zoom / Teams / Webex Join links
   - **On-Demand Camera Mirror (`AVFoundation`)** that immediately shuts off the camera LED when closed
 - **Fullscreen Auto-Hide:** Automatically hides during fullscreen videos/apps.
@@ -41,6 +42,7 @@ The packaged application is output to `build/DynamicNoti.app` (you can copy it t
 - **Hover** over the notch / floating pill (default `180ms` dwell) or **click** to expand
 - **`⌥ + Space`**: Global toggle expand / collapse from any app
 - **`⌥ + V`**: Paste from clipboard history — `↑` `↓` and `Return`, or `1`–`9`; type to search (needs Accessibility; change it in Settings)
+- **`⌥ + A`**: Type a verification code into the app you are using, after Touch ID (needs Accessibility; change it in Settings)
 - **`Esc`**: Collapse pinned island
 - **Drag files** near the top-center notch to open the File Shelf drop zone
 

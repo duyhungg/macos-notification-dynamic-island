@@ -47,6 +47,8 @@ public struct ExpandedDeckView: View {
                     FileShelfWidget(coordinator: coordinator)
                 case .clipboard:
                     ClipboardWidget(coordinator: coordinator)
+                case .codes:
+                    CodesWidget(coordinator: coordinator)
                 case .notes:
                     QuickNotesWidget(coordinator: coordinator)
                 case .calendar:
@@ -327,20 +329,21 @@ public struct DragDropOverlayView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        let isAddingCodes = coordinator.codes.isAdding
+        return VStack(spacing: 0) {
             if coordinator.geometry.topSafeInset > 0 {
                 Color.clear.frame(height: coordinator.geometry.topSafeInset)
             }
 
             HStack(spacing: 14) {
                 VStack(spacing: 6) {
-                    Image(systemName: "tray.and.arrow.down.fill")
+                    Image(systemName: isAddingCodes ? "qrcode.viewfinder" : "tray.and.arrow.down.fill")
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundStyle(Color.blue)
-                    Text("Drop to Shelf")
+                    Text(isAddingCodes ? "Drop the QR Code" : "Drop to Shelf")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color.white)
-                    Text("Hold files while switching apps")
+                    Text(isAddingCodes ? "Read on this Mac, not kept" : "Hold files while switching apps")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Color.white.opacity(0.55))
                 }
@@ -352,23 +355,25 @@ public struct DragDropOverlayView: View {
                         .background(Color.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 )
 
-                VStack(spacing: 6) {
-                    Image(systemName: "airplayaudio")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Color.cyan)
-                    Text("Shelf + AirDrop")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color.white)
-                    Text("1-click AirDrop after drop")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color.white.opacity(0.55))
+                if !isAddingCodes {
+                    VStack(spacing: 6) {
+                        Image(systemName: "airplayaudio")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(Color.cyan)
+                        Text("Shelf + AirDrop")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Color.white)
+                        Text("1-click AirDrop after drop")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                    }
+                    .frame(width: 152)
+                    .frame(maxHeight: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color.white.opacity(0.06))
+                    )
                 }
-                .frame(width: 152)
-                .frame(maxHeight: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                )
             }
             .padding(.horizontal, 18)
             .padding(.top, 10)

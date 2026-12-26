@@ -15,6 +15,7 @@ public final class GlobalInteractionMonitor {
     public var onDragNearNotchExited: (() -> Void)?
     public var onHotkeyTriggered: (() -> Void)?
     public var onClipboardHotkeyTriggered: (() -> Void)?
+    public var onCodesHotkeyTriggered: (() -> Void)?
     public var onEscapePressed: (() -> Void)?
     /// Sees keys typed into the island first; returns true when it used the key.
     public var onKeyDown: ((NSEvent) -> Bool)?
@@ -68,11 +69,21 @@ public final class GlobalInteractionMonitor {
             registerGlobalHotkey()
         }
     }
+    /// `nil` while verification codes are off.
+    public var codesHotKey: HotKeyCombo? {
+        didSet {
+            guard codesHotKey != oldValue, eventHandlerRef != nil else { return }
+            unregisterGlobalHotkey()
+            registerGlobalHotkey()
+        }
+    }
     /// False when macOS refused the shortcut, usually because another app already owns it.
     public private(set) var isHotKeyRegistered = false
     public private(set) var isClipboardHotKeyRegistered = false
+    public private(set) var isCodesHotKeyRegistered = false
     private var hotKeyRef: EventHotKeyRef?
     private var clipboardHotKeyRef: EventHotKeyRef?
+    private var codesHotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
 
     public init() {}
@@ -321,16 +332,16 @@ public final class GlobalInteractionMonitor {
                 // Other hotkeys (e.g. the Telex ⌃Space fallback) share this event target: let their handlers run.
                 guard status == noErr,
                       hotKeyID.signature == GlobalInteractionMonitor.hotKeySignature,
-                      hotKeyID.id == 1 || hotKeyID.id == 2 else {
+                      (1...3).contains(hotKeyID.id) else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let monitor = Unmanaged<GlobalInteractionMonitor>.fromOpaque(userData).takeUnretainedValue()
-                let isClipboard = hotKeyID.id == 2
+                let id = hotKeyID.id
                 Task { @MainActor in
-                    if isClipboard {
-                        monitor.onClipboardHotkeyTriggered?()
-                    } else {
-                        monitor.onHotkeyTriggered?()
+                    switch id {
+                    case 2: monitor.onClipboardHotkeyTriggered?()
+                    case 3: monitor.onCodesHotkeyTriggered?()
+                    default: monitor.onHotkeyTriggered?()
                     }
                 }
                 return noErr
@@ -345,6 +356,8 @@ public final class GlobalInteractionMonitor {
         isHotKeyRegistered = hotKeyRef != nil
         clipboardHotKeyRef = register(clipboardHotKey, id: 2)
         isClipboardHotKeyRegistered = clipboardHotKeyRef != nil
+        codesHotKeyRef = register(codesHotKey, id: 3)
+        isCodesHotKeyRegistered = codesHotKeyRef != nil
     }
 
     private func register(_ combo: HotKeyCombo?, id: UInt32) -> EventHotKeyRef? {
@@ -369,6 +382,10 @@ public final class GlobalInteractionMonitor {
         if let ref = clipboardHotKeyRef {
             UnregisterEventHotKey(ref)
             clipboardHotKeyRef = nil
+        }
+        if let ref = codesHotKeyRef {
+            UnregisterEventHotKey(ref)
+            codesHotKeyRef = nil
         }
         if let handler = eventHandlerRef {
             RemoveEventHandler(handler)

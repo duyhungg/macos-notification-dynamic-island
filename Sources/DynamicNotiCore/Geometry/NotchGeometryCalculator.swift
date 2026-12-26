@@ -295,6 +295,9 @@ public enum NotchGeometryCalculator {
             case .clipboard:
                 baseDeckWidth = 556
                 baseDeckHeight = 222
+            case .codes:
+                baseDeckWidth = 556
+                baseDeckHeight = 228
             case .notes:
                 baseDeckWidth = 556
                 baseDeckHeight = 224

@@ -194,7 +194,7 @@ public struct SettingsView: View {
                 HotKeyRecorder(
                     coordinator: coordinator,
                     combo: $coordinator.preferences.openHotKey,
-                    taken: [coordinator.preferences.languageHotKey, coordinator.preferences.clipboardHotKey],
+                    taken: takenHotKeys(except: \.openHotKey),
                     defaultCombo: .optionSpace
                 )
             } label: {
@@ -209,7 +209,7 @@ public struct SettingsView: View {
                     HotKeyRecorder(
                         coordinator: coordinator,
                         combo: $coordinator.preferences.clipboardHotKey,
-                        taken: [coordinator.preferences.openHotKey, coordinator.preferences.languageHotKey],
+                        taken: takenHotKeys(except: \.clipboardHotKey),
                         defaultCombo: .optionV
                     )
                 } label: {
@@ -218,6 +218,23 @@ public struct SettingsView: View {
                         coordinator.isClipboardHotKeyUnavailable
                             ? "Another app uses this shortcut. Choose a different one."
                             : "Then press ↑ ↓ and Return, or 1–9, to paste into the app you are using."
+                    )
+                }
+            }
+            if coordinator.preferences.enableCodes {
+                LabeledContent {
+                    HotKeyRecorder(
+                        coordinator: coordinator,
+                        combo: $coordinator.preferences.codesHotKey,
+                        taken: takenHotKeys(except: \.codesHotKey),
+                        defaultCombo: .optionA
+                    )
+                } label: {
+                    titleAndDetail(
+                        "Type a verification code",
+                        coordinator.isCodesHotKeyUnavailable
+                            ? "Another app uses this shortcut. Choose a different one."
+                            : "Then choose an account; its code is typed into the app you are using."
                     )
                 }
             }
@@ -236,6 +253,11 @@ public struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func takenHotKeys(except own: KeyPath<PreferencesSnapshot, HotKeyCombo>) -> [HotKeyCombo] {
+        let all: [KeyPath<PreferencesSnapshot, HotKeyCombo>] = [\.openHotKey, \.languageHotKey, \.clipboardHotKey, \.codesHotKey]
+        return all.filter { $0 != own }.map { coordinator.preferences[keyPath: $0] }
     }
 
     // MARK: - Island Tabs
@@ -324,6 +346,7 @@ public struct SettingsView: View {
         case .timer: return $coordinator.preferences.enableTimerModule
         case .shelf: return $coordinator.preferences.enableFileShelf
         case .clipboard: return $coordinator.preferences.enableClipboardHistory
+        case .codes: return $coordinator.preferences.enableCodes
         case .notes: return $coordinator.preferences.enableQuickNotes
         case .calendar: return $coordinator.preferences.enableCalendarModule
         case .mirror: return $coordinator.preferences.enableCameraMirror
@@ -337,6 +360,7 @@ public struct SettingsView: View {
         case .timer: return "Countdown, Pomodoro and stopwatch"
         case .shelf: return "Hold files while you switch apps, or AirDrop them"
         case .clipboard: return "Find and reuse things you copied"
+        case .codes: return "Two-step verification codes, locked with Touch ID"
         case .notes: return "A scratchpad that saves itself"
         case .calendar: return "Meetings, lunar date and countdowns"
         case .mirror: return "Check your camera, take photos and videos"
@@ -414,7 +438,7 @@ public struct SettingsView: View {
                     HotKeyRecorder(
                         coordinator: coordinator,
                         combo: $coordinator.preferences.languageHotKey,
-                        taken: [coordinator.preferences.openHotKey, coordinator.preferences.clipboardHotKey],
+                        taken: takenHotKeys(except: \.languageHotKey),
                         defaultCombo: .controlSpace
                     )
                 }

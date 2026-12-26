@@ -23,7 +23,7 @@ public final class IslandWindowController {
         panel.canBecomeKeyProvider = { [weak self] in
             guard let self else { return false }
             switch self.coordinator.phase {
-            case .expanded(.notes), .expanded(.clipboard), .expanded(.calendar):
+            case .expanded(.notes), .expanded(.clipboard), .expanded(.codes), .expanded(.calendar):
                 return true
             default:
                 return false
@@ -109,6 +109,9 @@ public final class IslandWindowController {
         let usesClipboard = coordinator.preferences.isEnabled && coordinator.preferences.enableClipboardHistory
         interactionMonitor.clipboardHotKey = coordinator.isRecordingHotKey || !usesClipboard
             ? nil : coordinator.preferences.clipboardHotKey
+        let usesCodes = coordinator.preferences.isEnabled && coordinator.preferences.enableCodes
+        interactionMonitor.codesHotKey = coordinator.isRecordingHotKey || !usesCodes
+            ? nil : coordinator.preferences.codesHotKey
         updateHotKeyAvailability()
     }
 
@@ -117,11 +120,17 @@ public final class IslandWindowController {
         coordinator.isOpenHotKeyUnavailable = !interactionMonitor.isHotKeyRegistered
         coordinator.isClipboardHotKeyUnavailable = interactionMonitor.clipboardHotKey != nil
             && !interactionMonitor.isClipboardHotKeyRegistered
+        coordinator.isCodesHotKeyUnavailable = interactionMonitor.codesHotKey != nil
+            && !interactionMonitor.isCodesHotKeyRegistered
     }
 
     private func wireCallbacks() {
         coordinator.onHotKeyChanged = { [weak self] in
             self?.syncHotKey()
+        }
+
+        panel.onKeyboardFocusChanged = { [weak self] hasFocus in
+            self?.coordinator.hasKeyboardFocus = hasFocus
         }
 
         coordinator.onKeyFocusRequested = { [weak self] in
@@ -136,7 +145,7 @@ public final class IslandWindowController {
         }
 
         hostingView.onDragEnteredPanel = { [weak self] in
-            guard let self, self.coordinator.preferences.enableFileShelf else { return }
+            guard let self, self.coordinator.acceptsDrops else { return }
             self.coordinator.dispatch(.dragEnteredTopZone)
         }
 
@@ -145,9 +154,7 @@ public final class IslandWindowController {
         }
 
         hostingView.onFilesDropped = { [weak self] urls in
-            guard let self else { return }
-            self.coordinator.shelfService.addFiles(urls)
-            self.coordinator.dispatch(.fileDropped)
+            self?.coordinator.handleDroppedFiles(urls)
         }
 
         hostingView.onMouseActivity = { [weak self] location in
@@ -197,7 +204,7 @@ public final class IslandWindowController {
             self?.coordinator.preferences.hoverDwellMs ?? 180
         }
         interactionMonitor.dragShelfEnabledProvider = { [weak self] in
-            self?.coordinator.preferences.enableFileShelf ?? true
+            self?.coordinator.acceptsDrops ?? true
         }
         interactionMonitor.isExpandedProvider = { [weak self] in
             self?.coordinator.phase.isExpanded ?? false
@@ -260,9 +267,12 @@ public final class IslandWindowController {
         interactionMonitor.onClipboardHotkeyTriggered = { [weak self] in
             self?.coordinator.toggleClipboardPicker()
         }
+        interactionMonitor.onCodesHotkeyTriggered = { [weak self] in
+            self?.coordinator.toggleCodesPicker()
+        }
         interactionMonitor.onKeyDown = { [weak self] event in
             guard let self, event.window === self.panel else { return false }
-            return self.coordinator.handleClipboardPickerKey(event)
+            return self.coordinator.handlePickerKey(event)
         }
         interactionMonitor.onEscapePressed = { [weak self] in
             self?.coordinator.dispatch(.escapePressed)
