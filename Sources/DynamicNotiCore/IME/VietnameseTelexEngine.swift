@@ -11,11 +11,11 @@ public enum TelexKeyAction: Sendable, Equatable {
 /// Pure-Swift Vietnamese Telex Input Method Engine (NFC Unicode).
 ///
 /// Features:
-/// - Full Telex vowel modifiers (`aa → â`, `ee → ê`, `oo → ô`, `aw → ă`, `ow → ơ`, `uw → ư`, `uow/uo+w → ươ`, `dd → đ`, `[ → ư`, `] → ơ`)
+/// - Full Telex vowel modifiers (`aa → â`, `ee → ê`, `oo → ô`, `aw → ă`, `ow → ơ`, `uw → ư`, `uow/uo+w → ươ`, `dd → đ` also when apart: `dod → đo`, `[ → ư`, `] → ơ`)
 /// - Full Telex tone marks (`s`: sắc, `f`: huyền, `r`: hỏi, `x`: ngã, `j`: nặng, `z`: xóa dấu)
 /// - Dynamic tone repositioning as the syllable grows (`hoà` + `n` → `hoàn`, `tuý` + `e` + `e` + `t` → `tuyết`)
 /// - Modern (`hoà, khoẻ, tuý`) & Traditional (`hòa, khỏe, túy`) tone placement support
-/// - Double-tap undo (`ss → s`, `ww → w`, `dd → d`, `aa → a`, `[[ → [`, `]] → ]`)
+/// - Double-tap undo (`ss → s` except in English words such as `password`, `ww → w`, `dd → d`, `aa → a`, `[[ → [`, `]] → ]`)
 /// - Informal chat spelling: stretched endings (`hừmmm`, `điiii`, `quáaaa`) and `z`/`dz` onsets (`zậy`, `dzô`)
 /// - Vietnamese Syllable Validator that automatically restores English words (`word`, `browser`, `push`, `swift`, `class`, `update`…)
 public struct VietnameseTelexEngine: Sendable {
@@ -63,6 +63,10 @@ public struct VietnameseTelexEngine: Sendable {
     private var lastTransform: LastTransform = .none
     /// Number of trailing slots that merely repeat the final letter of an already accented syllable (`hừm` + `mm` → 2).
     private var stretchCount: Int = 0
+    /// Every key of a word whose far-away "đ" was just undone ("dadd"), in case it turns out to be English ("daddy").
+    private var keysBeforeStrokeUndo: [Character]?
+    /// Every key of a word whose tone was just undone by a double letter ("pass"), in case it is English ("password").
+    private var keysWithDoubledTone: [Character]?
     /// True when the current word continues earlier text ("a.ko", "8ko"), so it must not expand as an abbreviation.
     private var continuesEarlierText = false
     public private(set) var displayedText: String = ""
@@ -84,6 +88,8 @@ public struct VietnameseTelexEngine: Sendable {
         escapedToRaw = false
         lastTransform = .none
         stretchCount = 0
+        keysBeforeStrokeUndo = nil
+        keysWithDoubledTone = nil
         continuesEarlierText = false
         displayedText = ""
     }
@@ -118,8 +124,13 @@ public struct VietnameseTelexEngine: Sendable {
 
         guard ch.isASCII, ch.isLetter else {
             // Non-letter punctuation/space/number ends the current word cleanly
+            let typed = String(rawKeys)
+            let shown = displayedText
             reset()
             continuesEarlierText = ch == "." || Self.joinsWords(ch)
+            if ch == "'", autoRestoreEnglish, shown != typed, Self.englishBeforeApostrophe.contains(typed.lowercased()) {
+                return Self.computeDiffAction(old: shown, new: typed + "'", typedChar: ch)
+            }
             return .passThrough
         }
 
@@ -127,8 +138,22 @@ public struct VietnameseTelexEngine: Sendable {
         rawKeys.append(ch)
 
         if escapedToRaw {
-            displayedText.append(ch)
             lastTransform = .none
+            if let keys = keysBeforeStrokeUndo {
+                keysBeforeStrokeUndo = nil
+                // "dadd" shows "dad", but "daddy" and "diddle" need both; "didn't" and "dads" do not
+                if ch.lowercased() != "n", ch.lowercased() != "s" {
+                    rawKeys = keys + [ch]
+                    displayedText = String(rawKeys)
+                    return Self.computeDiffAction(old: oldDisplayed, new: displayedText, typedChar: ch)
+                }
+            }
+            if let keys = keysWithDoubledTone {
+                keysWithDoubledTone = keys + [ch]
+                displayedText = textAfterToneUndo
+                return Self.computeDiffAction(old: oldDisplayed, new: displayedText, typedChar: ch)
+            }
+            displayedText.append(ch)
             return .passThrough
         }
 
@@ -153,9 +178,24 @@ public struct VietnameseTelexEngine: Sendable {
         }
 
         // 1. Double-tap Undo checks
+        if lower == "d", case .stroke(let idx, _) = lastTransform, idx < slots.count - 1 {
+            // "did" -> "đi", then one more 'd' gives "did"
+            keysBeforeStrokeUndo = rawKeys
+            rawKeys.removeLast()
+            escapedToRaw = true
+            lastTransform = .none
+            displayedText = String(rawKeys)
+            return Self.computeDiffAction(old: oldDisplayed, new: displayedText, typedChar: ch)
+        }
+        let keysBeforeUndo = rawKeys
+        var undoesTone = false
+        if case .tone = lastTransform { undoesTone = true }
         if !consumedAsTransform, handleUndoIfApplicable(ch: ch, lower: lower, isUpper: isUpper) {
-            let newDisplayed = renderSlotsLiterally()
-            rawKeys = Array(newDisplayed)
+            rawKeys = Array(renderSlotsLiterally())
+            if undoesTone, autoRestoreEnglish {
+                keysWithDoubledTone = keysBeforeUndo
+            }
+            let newDisplayed = textAfterToneUndo
             displayedText = newDisplayed
             return Self.computeDiffAction(old: oldDisplayed, new: newDisplayed, typedChar: ch)
         }
@@ -165,6 +205,13 @@ public struct VietnameseTelexEngine: Sendable {
            slots[lastIdx].base == "d", slots[lastIdx].modifier == .none {
             slots[lastIdx].modifier = .stroke
             lastTransform = .stroke(slotIndex: lastIdx, triggerKey: ch)
+            consumedAsTransform = true
+        }
+
+        // 2b. A later 'd' strokes the first one: "dod" -> "đo", "dungd" -> "đung" (no Vietnamese syllable ends in 'd')
+        if !consumedAsTransform, lower == "d", canStrokeLeadingD {
+            slots[0].modifier = .stroke
+            lastTransform = .stroke(slotIndex: 0, triggerKey: ch)
             consumedAsTransform = true
         }
 
@@ -225,6 +272,10 @@ public struct VietnameseTelexEngine: Sendable {
         if isAmbiguousStretch && autoRestoreEnglish {
             // Show the raw keys for now; one more repeat ("gifi" -> "gifii") confirms the stretch.
             newDisplayed = String(rawKeys)
+        } else if autoRestoreEnglish && !brokeStretch && isAwaitingVowelMark {
+            // "hues" may still become "huế", so keep listening; show the plain keys in case it is English
+            lastTransform = .none
+            newDisplayed = tone == .none ? renderSlotsLiterally() : String(rawKeys)
         } else if hasAnyTransformApplied && autoRestoreEnglish && (brokeStretch || !isValidVietnameseStructure()) {
             escapedToRaw = true
             lastTransform = .none
@@ -402,13 +453,24 @@ public struct VietnameseTelexEngine: Sendable {
         slots.contains { Self.isVowelBase($0.base) }
     }
 
+    private var canStrokeLeadingD: Bool {
+        guard slots.count >= 2, slots[0].base == "d", slots[0].modifier == .none else { return false }
+        var stroked = self
+        stroked.slots[0].modifier = .stroke
+        return stroked.isValidVietnameseStructure()
+    }
+
     private func findCircumflexTarget(for base: Character) -> Int? {
         let onsetLen = onsetLength(in: slots)
         guard onsetLen < slots.count else { return nil }
         // Search backwards within the active syllable nucleus for an unmodified matching base vowel
         for idx in stride(from: slots.count - 1, through: onsetLen, by: -1) {
             if slots[idx].base == base && slots[idx].modifier == .none {
-                // Do not jump across an already-formed different diphthong like "aoa"
+                // Do not jump across a vowel that cannot follow the marked one: "ngoeo", "ngoao" (but "toio" -> "tôi")
+                if idx + 1 < slots.count, Self.isVowelBase(slots[idx + 1].base),
+                   !Self.circumflexDiphthongs.contains("\(base)\(slots[idx + 1].base)") {
+                    return nil
+                }
                 return idx
             }
         }
@@ -465,6 +527,14 @@ public struct VietnameseTelexEngine: Sendable {
                     return true
                 }
             }
+        }
+
+        // "uu" -> "ưu" ("luuwj" -> "lựu")
+        for (i1, i2) in zip(nucleusIndices, nucleusIndices.dropFirst())
+        where i2 == i1 + 1 && slots[i1].base == "u" && slots[i2].base == "u"
+            && slots[i1].modifier == .none && slots[i2].modifier == .none {
+            slots[i1].modifier = .horn
+            return true
         }
 
         // Case 3: Modify the most recent eligible vowel ('a' -> 'ă', 'o' -> 'ơ', 'u' -> 'ư')
@@ -559,6 +629,26 @@ public struct VietnameseTelexEngine: Sendable {
         return slots.contains { $0.modifier != .none } || slots.count != rawKeys.count
     }
 
+    /// "ue" and "uu" only exist as "uê" and "ưu", so a tone or "đ" typed first has to wait for the vowel mark.
+    private var isAwaitingVowelMark: Bool {
+        guard tone != .none || slots.first?.modifier == .stroke, stretchCount == 0 else { return false }
+        let onsetLen = onsetLength(in: slots)
+        let nucleus = slots.dropFirst(onsetLen).prefix { Self.isVowelBase($0.base) }
+        guard nucleus.count == 2, nucleus.allSatisfy({ $0.modifier == .none }), nucleus.first?.base == "u",
+              let last = nucleus.last?.base, last == "e" || last == "u" else { return false }
+        var marked = self
+        marked.slots[last == "e" ? onsetLen + 1 : onsetLen].modifier = last == "e" ? .circumflex : .horn
+        return marked.isValidVietnameseStructure()
+    }
+
+    /// The word after a double letter removed its tone: "tesst" -> "test", but "password" keeps both letters.
+    private var textAfterToneUndo: String {
+        let single = String(rawKeys)
+        guard let keys = keysWithDoubledTone, !Self.englishSingles.contains(single.lowercased()) else { return single }
+        let doubled = String(keys)
+        return Self.isEnglishWithDoubleLetter(doubled.lowercased()) ? doubled : single
+    }
+
     private func isValidVietnameseStructure() -> Bool {
         let slots = coreSlots
         guard !slots.isEmpty else { return true }
@@ -610,6 +700,9 @@ public struct VietnameseTelexEngine: Sendable {
         if onsetStr == "z", Self.englishZWords.contains(String(rawKeys).lowercased()) {
             return false
         }
+        if onsetStr == "đ", Self.englishDWords.contains(String(rawKeys).lowercased()) {
+            return false
+        }
 
         // Reject standalone initial 'w' -> 'ư' followed by invalid English patterns like "with" (ưith -> already caught by coda 'th'),
         // or "web" (coda 'b'), "word" (coda 'rd'), "win" -> 'ưin' ('ưi' + 'n' does not exist in Vietnamese!)
@@ -620,9 +713,17 @@ public struct VietnameseTelexEngine: Sendable {
         if Self.impossibleVowelClusters.contains(vowelPattern) {
             return false
         }
-        if !codaStr.isEmpty && vowelPattern == "ưi" {
-            // Fixes English "win", "wind", "wing", "winter" where initial 'w' became 'ư' + 'i' + 'n'/'ng'
+        if vowelCount == 3, !Self.vowelTriples.contains(String(slots[onsetLen..<vowelEnd].map(\.base))) {
             return false
+        }
+        if !codaStr.isEmpty && vowelCount >= 2 {
+            // Nothing follows a glide: rejects "win" (ưin), "music" (muíc), "pains" (páin), "trauma" (trâum)
+            let last = slots[vowelEnd - 1].base
+            let previous = slots[vowelEnd - 2].base
+            if last == "i" || last == "u" || (last == "y" && previous != "u")
+                || (last == "o" && (previous == "a" || previous == "e")) {
+                return false
+            }
         }
 
         return true
@@ -771,6 +872,8 @@ public struct VietnameseTelexEngine: Sendable {
         }
         self.rawKeys = Array(text)
         self.escapedToRaw = false
+        self.keysBeforeStrokeUndo = nil
+        self.keysWithDoubledTone = nil
         self.lastTransform = .none
         self.displayedText = text
     }
@@ -807,12 +910,79 @@ public struct VietnameseTelexEngine: Sendable {
     /// Everyday English words that would otherwise read as chat spelling with a 'z' onset.
     private static let englishZWords: Set<String> = ["zoom", "zero", "zest", "zips"]
 
+    /// Beginnings of everyday English words that a later 'd' would otherwise turn into "đ" ("died", "defend", "deduce").
+    private static let englishDWords: Set<String> = [
+        "died", "dyed", "dosed", "diod", "defend", "deduc", "deformed", "daydre", "disdai", "dude"
+    ]
+    /// "didn't" and "dad's"
+    private static let englishBeforeApostrophe: Set<String> = ["didn", "dad"]
+
     private static let highlandsAkOnsets: Set<String> = ["đ", "l", "p"]
 
     private static let impossibleVowelClusters: Set<String> = [
         "ưe", "ưê", "ơe", "ơê", "ơiư", "ưoư", "aa", "ee", "ii", "uu", "yy", "ăi", "ău", "ăy",
-        "ae", "ea", "ei", "ou", "ue", "ya", "yi", "yo", "yu"
+        "ae", "ea", "ei", "ou", "ue", "ya", "yi", "yo", "yu",
+        // "very", "before", "away"
+        "ey", "êy", "êo", "ăa"
     ]
+
+    /// The only three-vowel spellings, ignoring marks: rejects "year" (yẻa), "nursery" (nuẻy), "your" (yỏu).
+    private static let vowelTriples: Set<String> = [
+        "ieu", "yeu", "oai", "oay", "oao", "oeo", "uay", "uoi", "uou", "uya", "uye", "uyu"
+    ]
+
+    /// Vowels that may follow a circumflexed one: "âu", "ây", "êu", "ôi".
+    private static let circumflexDiphthongs: Set<String> = ["au", "ay", "eu", "oi"]
+
+    private static func isEnglishWithDoubleLetter(_ keys: String) -> Bool {
+        if englishDoublePrefixes.contains(keys) { return true }
+        // Longer entries also cover their endings: "issue" -> "issues", "password" -> "passwords"
+        // (but "trusst" and "chesst" are "trust" and "chest", not "truss" and "chess")
+        return keys.count > 5 && (5..<keys.count).contains { length in
+            let start = String(keys.prefix(length))
+            return englishDoubles.contains(start) && !(length == 5 && start.hasSuffix("ss"))
+        }
+    }
+
+    /// Everyday English words (or their beginnings) with a double "s", "f" or "r" that Telex would reduce to one.
+    /// Entries shorter than five letters match exactly, so "passt" still gives "past".
+    private static let englishDoubles: Set<String> = Set("""
+        pass passed passes passing passenger passage passion passive passport password passcode passphrase \
+        miss missed misses missing mission missile mississippi boss bosses loss losses less lesser lesson \
+        mess messed messes messy message messaging messenger messi kiss kissed kisses kissing toss tossed tossing \
+        moss fuss fussy bass bassist mass masses massive massage massacre sass chess chassis \
+        possess possible possibl possibility issue tissue \
+        asset assign assist associat assum assur assembl assert assess assault assassin \
+        essay essen session vessel dessert necess excess express russia hassle gossip cassette cassava lasso tassel \
+        recess harass hussein hussar nissan \
+        diff differ difficult diffus buff buffer buffet buffalo cuff huff puff puffy riff tiff \
+        office offici offer offend offens offline offset offshore offspring offload offbeat \
+        effect effici effort affair affect afford affili affirm affin suffer suffici suffix suffoc \
+        coffee coffin toffee muffin raffle baffle ruffle waffle paraffin tariff traffic giraffe \
+        err errand error erratic array arrang arrest arriv arrow arrog arrears \
+        carry carriage carried carrier carries carrot current currenc curricul curry correct correl corresp corridor corrupt corros \
+        hurry hurried hurries hurricane horrib horrif horror borrow barrel barrier barry berry berries cherry cherries \
+        marry marriage married marries merry mirror narrow narrat sorry sorrow surround surrend surrog surreal lorry \
+        terribl terrif territor terror terrac terrain terry tomorrow torrent parrot perry harry larry \
+        affix afflict afflue affront affair assail assay assent assort assuag barrack barrage barren \
+        baffling bassoon buffoon burrow burrito caffein cesspool chauffeur chiffon coffer corrod \
+        currant cirrus essence cassius bossy bossi buffed buffing barrett \
+        darren derrick diarrhea disarray dissatisf dissect dissent dissert disservice dissolv dossier \
+        effluen effus essex gauss guerrilla harris herring hessian hurrah kerry lasses lessen massif missouri \
+        misspell mussel offhand offs ossif passover pierre pissed porridge purr pussy raffia ross ruffian russell \
+        saffron sassy serrated sierra suffrage surrey sussex terrier torrid truss turret tussle vassal warren \
+        worry worried worries worrying warran warrior quarrel quarry garrison irregular irrelevan irrigat irrita referr deferr
+        """.split(separator: " ").map(String.init))
+
+    private static let englishDoublePrefixes: Set<String> = Set(englishDoubles.flatMap { word in
+        (1...word.count).map { String(word.prefix($0)) }
+    })
+
+    /// Everyday words typed with a double letter on purpose to drop the tone ("hass" -> "has", "arre" -> "are").
+    private static let englishSingles: Set<String> = Set("""
+        as is us of his has this gas bus yes or nor car bar far her per tar are sure cure bare care case base \
+        mas mar ter cor par core lose pose dose tore ware
+        """.split(separator: " ").map(String.init))
 
     // Every precomposed Vietnamese vowel & 'đ' in NFC Unicode: [tone: 0..5] = [none, acute, grave, hook, tilde, dot]
     private static let vowelTable: [String: [Character]] = [

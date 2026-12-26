@@ -131,4 +131,55 @@ struct VietnameseTelexEngineTests {
         engine.reset()
         #expect(engine.processSequence("tuyeets\u{8}n") == "tuyến")
     }
+
+    @Test("A d typed later in the word strokes the first one")
+    func laterDStrokesFirst() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("dod did dungd dangd DOD Dod ") == "đo đi đung đang ĐO Đo ")
+        #expect(engine.processSequence("dosd dodf daauds dadauf doocjd dodoij ") == "đó đò đấu đầu độc đội ")
+        #expect(engine.processSequence("duongdwf duocwdj dieendj dienejd dinhdf ") == "đường được điện điện đình ")
+        // The usual order is unchanged
+        #expect(engine.processSequence("ddo ddi dduwowngf ddieenj ") == "đo đi đường điện ")
+        #expect(engine.processKey("d") == .passThrough)
+        #expect(engine.processKey("o") == .passThrough)
+        #expect(engine.processKey("d") == .replace(backspaces: 2, replacement: "đo"))
+    }
+
+    @Test("English d words survive a later d")
+    func laterDKeepsEnglish() {
+        var engine = VietnameseTelexEngine()
+        // One more d gives the English word
+        #expect(engine.processSequence("didd dadd dadds didd\u{8}\u{8}") == "did dad dads d")
+        engine.reset()
+        let english = "daddy diddle dodder didn't dad's died dead defend defended deduce dude dodge demand depend download dedicate add odd dyed dosed diode daydream "
+        #expect(engine.processSequence(english) == english)
+    }
+
+    @Test("Types rare rimes and marks added after the tone")
+    func rareRimes() {
+        var engine = VietnameseTelexEngine()
+        #expect(engine.processSequence("ngoeof khoeof ngoeoj ngoaos ngoeso ") == "ngoèo khoèo ngoẹo ngoáo ngoéo ")
+        #expect(engine.processSequence("luuwj luujw luwuj huuw LUUWJ ") == "lựu lựu lựu hưu LỰU ")
+        #expect(engine.processSequence("hueje hueesj huese thuees dduefe ddueef ") == "huệ huệ huế thuế đuề đuề ")
+        // Marks may still be typed at the end of the word
+        #expect(engine.processSequence("toio daua daya nguoiwf ") == "tôi dâu dây người ")
+    }
+
+    @Test("Keeps both letters of English doubles but still drops a tone on purpose")
+    func englishDoubleLetters() {
+        var engine = VietnameseTelexEngine()
+        let english = "password Password PASS office error errors issue issues different message miss boss less sorry tomorrow coffee express married "
+        #expect(engine.processSequence(english) == english)
+        #expect(engine.processSequence("tesst passt lisst hass thiss usser off possition chesst trusst marrine ")
+            == "test past list has this user of position chest trust marine ")
+        // Deleting back into the word keeps the screen and the engine in step
+        #expect(engine.processSequence("pass\u{8}\u{8}n ") == "pan ")
+    }
+
+    @Test("Leaves English alone when its vowels do not exist in Vietnamese")
+    func impossibleRimes() {
+        var engine = VietnameseTelexEngine()
+        let english = "music very before away year your dude nursery tuesday guess guest hues pains trauma theater "
+        #expect(engine.processSequence(english) == english)
+    }
 }
